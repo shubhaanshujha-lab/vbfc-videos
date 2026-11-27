@@ -46,6 +46,7 @@ jobs:
           PANEL_URL: ${{ secrets.PANEL_URL }}
           WORKER_KEY: ${{ secrets.WORKER_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GOOGLE_TTS_KEY: ${{ secrets.GOOGLE_TTS_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python worker.py
