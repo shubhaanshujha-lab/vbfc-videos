@@ -106,15 +106,21 @@ def _call_claude(system: str, prompt: str) -> dict:
     base = env("ANTHROPIC_BASE", "https://api.anthropic.com").rstrip("/")
     models = [m for m in [env("ANTHROPIC_MODEL"), "claude-sonnet-5-5", "claude-haiku-5-5"] if m]
     err = None
+    allerr = []
     for model in dict.fromkeys(models):
-        body = {"model": model, "max_tokens": 8000, "temperature": 0.7,
+        body = {"model": model, "max_tokens": 8000,
                 "system": system + "\nReturn ONLY the JSON object, nothing before or after it.",
                 "messages": [{"role": "user", "content": prompt}]}
         r = http("POST", base + "/v1/messages", headers={"x-api-key": key, "anthropic-version": "2023-06-01",
                                                           "content-type": "application/json"}, json=body, timeout=240)
         if r.status_code != 200:
-            err = f"{model}: HTTP {r.status_code} {r.text[:200]}"
+            try:
+                emsg = r.json().get("error", {}).get("message") or r.text
+            except Exception:
+                emsg = r.text
+            err = f"{model}: HTTP {r.status_code} — {str(emsg)[:260]}"
             log("Claude त्रुटि — " + err)
+            allerr.append(err)
             if r.status_code in (401, 402, 403):
                 break  # key/क्रेडिट की दिक़्क़त: दूसरा मॉडल बेकार
             continue
@@ -129,7 +135,7 @@ def _call_claude(system: str, prompt: str) -> dict:
             return json.loads(txt[a:b + 1])
         except Exception as e:
             err = f"{model}: JSON ग़लत ({e})"
-    raise RuntimeError("Claude से स्क्रिप्ट नहीं बनी — " + str(err))
+    raise RuntimeError("Claude से स्क्रिप्ट नहीं बनी — " + (" ; ".join(allerr) or str(err)))
 
 
 def _call_groq(system: str, prompt: str) -> dict:
