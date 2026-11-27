@@ -98,6 +98,40 @@ def _call_gemini(system: str, prompt: str) -> dict:
     raise RuntimeError("AI स्क्रिप्ट नहीं बनी — " + str(err))
 
 
+def _call_claude(system: str, prompt: str) -> dict:
+    """Anthropic Claude API (Haiku/Sonnet)। मॉडल बदलना हो तो ANTHROPIC_MODEL secret/env।"""
+    key = env("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError("ANTHROPIC_API_KEY नहीं है")
+    base = env("ANTHROPIC_BASE", "https://api.anthropic.com").rstrip("/")
+    models = [m for m in [env("ANTHROPIC_MODEL"), "claude-sonnet-5-5", "claude-haiku-5-5"] if m]
+    err = None
+    for model in dict.fromkeys(models):
+        body = {"model": model, "max_tokens": 8000, "temperature": 0.7,
+                "system": system + "\nReturn ONLY the JSON object, nothing before or after it.",
+                "messages": [{"role": "user", "content": prompt}]}
+        r = http("POST", base + "/v1/messages", headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                                                          "content-type": "application/json"}, json=body, timeout=240)
+        if r.status_code != 200:
+            err = f"{model}: HTTP {r.status_code} {r.text[:200]}"
+            log("Claude त्रुटि — " + err)
+            if r.status_code in (401, 402, 403):
+                break  # key/क्रेडिट की दिक़्क़त: दूसरा मॉडल बेकार
+            continue
+        try:
+            txt = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+        except Exception:
+            err = f"{model}: खाली उत्तर"
+            continue
+        txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
+        a, b = txt.find("{"), txt.rfind("}")
+        try:
+            return json.loads(txt[a:b + 1])
+        except Exception as e:
+            err = f"{model}: JSON ग़लत ({e})"
+    raise RuntimeError("Claude से स्क्रिप्ट नहीं बनी — " + str(err))
+
+
 def _call_groq(system: str, prompt: str) -> dict:
     """मुफ़्त Groq (OpenAI-संगत API)। कोई और OpenAI-संगत सेवा भी चलेगी: AI_BASE_URL / AI_API_KEY / AI_MODEL।"""
     key = env("GROQ_API_KEY") or env("AI_API_KEY")
@@ -122,18 +156,19 @@ def _call_groq(system: str, prompt: str) -> dict:
 
 
 def _call_llm(system: str, prompt: str) -> dict:
-    """पहले Gemini (हिंदी बेहतर), विफल हो या key न हो तो Groq।"""
+    """क्रम: Claude -> Gemini -> Groq (जिसकी key हो; एक विफल हो तो अगला)।"""
     errs = []
-    for name, key_env, fn in (("Gemini", "GEMINI_API_KEY", _call_gemini), ("Groq", "GROQ_API_KEY", _call_groq)):
+    for name, key_env, fn in (("Claude", "ANTHROPIC_API_KEY", _call_claude), ("Gemini", "GEMINI_API_KEY", _call_gemini),
+                              ("Groq", "GROQ_API_KEY", _call_groq)):
         if not (env(key_env) or (name == "Groq" and env("AI_API_KEY"))):
             continue
         try:
             return fn(system, prompt)
         except Exception as e:
             errs.append(f"{name}: {e}")
-            log(f"{name} से स्क्रिप्ट नहीं बनी — अगला विकल्प आज़मा रहा हूँ" if name == "Gemini" else f"{name} भी विफल")
+            log(f"{name} से स्क्रिप्ट नहीं बनी ({str(e)[:120]}) — अगला विकल्प, अगर हो")
     if not errs:
-        raise RuntimeError("स्क्रिप्ट के लिए कोई AI key नहीं मिली — GitHub Secrets में GEMINI_API_KEY या GROQ_API_KEY जोड़िए "
+        raise RuntimeError("स्क्रिप्ट के लिए कोई AI key नहीं मिली — GitHub Secrets में ANTHROPIC_API_KEY, GEMINI_API_KEY या GROQ_API_KEY में से कोई जोड़िए "
                            "(या 'पूरा टेक्स्ट' मोड इस्तेमाल कीजिए)")
     raise RuntimeError("AI स्क्रिप्ट नहीं बनी — " + " | ".join(errs))
 
