@@ -71,7 +71,7 @@ def _call_gemini(system: str, prompt: str) -> dict:
     key = env("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY नहीं मिली — GitHub repo → Settings → Secrets में GEMINI_API_KEY जोड़िए (या 'पूरा टेक्स्ट' मोड इस्तेमाल कीजिए)")
-    models = [m for m in [env("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-flash-latest"] if m]
+    models = [m for m in [env("GEMINI_MODEL"), "gemini-flash-latest"] if m]
     err = None
     for m in dict.fromkeys(models):
         url = f"{GEMINI_BASE()}/v1beta/models/{m}:generateContent"
@@ -96,6 +96,46 @@ def _call_gemini(system: str, prompt: str) -> dict:
         except json.JSONDecodeError as e:
             err = f"{m}: JSON ग़लत ({e})"
     raise RuntimeError("AI स्क्रिप्ट नहीं बनी — " + str(err))
+
+
+def _call_groq(system: str, prompt: str) -> dict:
+    """मुफ़्त Groq (OpenAI-संगत API)। कोई और OpenAI-संगत सेवा भी चलेगी: AI_BASE_URL / AI_API_KEY / AI_MODEL।"""
+    key = env("GROQ_API_KEY") or env("AI_API_KEY")
+    if not key:
+        raise RuntimeError("GROQ_API_KEY नहीं है")
+    base = (env("AI_BASE_URL") or env("GROQ_BASE", "https://api.groq.com/openai/v1")).rstrip("/")
+    model = env("AI_MODEL") or env("GROQ_MODEL", "llama-3.3-70b-versatile")
+    body = {"model": model, "temperature": 0.7, "max_tokens": 8000, "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+    r = http("POST", base + "/chat/completions", headers={"Authorization": "Bearer " + key}, json=body, timeout=180)
+    if r.status_code != 200:
+        raise RuntimeError(f"Groq {model}: HTTP {r.status_code} {r.text[:200]}")
+    try:
+        txt = r.json()["choices"][0]["message"]["content"]
+    except Exception:
+        raise RuntimeError("Groq: खाली उत्तर")
+    txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
+    try:
+        return json.loads(txt)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"Groq: JSON ग़लत ({e})")
+
+
+def _call_llm(system: str, prompt: str) -> dict:
+    """पहले Gemini (हिंदी बेहतर), विफल हो या key न हो तो Groq।"""
+    errs = []
+    for name, key_env, fn in (("Gemini", "GEMINI_API_KEY", _call_gemini), ("Groq", "GROQ_API_KEY", _call_groq)):
+        if not (env(key_env) or (name == "Groq" and env("AI_API_KEY"))):
+            continue
+        try:
+            return fn(system, prompt)
+        except Exception as e:
+            errs.append(f"{name}: {e}")
+            log(f"{name} से स्क्रिप्ट नहीं बनी — अगला विकल्प आज़मा रहा हूँ" if name == "Gemini" else f"{name} भी विफल")
+    if not errs:
+        raise RuntimeError("स्क्रिप्ट के लिए कोई AI key नहीं मिली — GitHub Secrets में GEMINI_API_KEY या GROQ_API_KEY जोड़िए "
+                           "(या 'पूरा टेक्स्ट' मोड इस्तेमाल कीजिए)")
+    raise RuntimeError("AI स्क्रिप्ट नहीं बनी — " + " | ".join(errs))
 
 
 def _clean(s) -> str:
@@ -172,7 +212,7 @@ def make_script(job: dict) -> dict:
         lang_name = "Hindi" if lang == "hi" else "English"
         system = SYSTEM.format(lang_name=lang_name, tone=style["tone"])
         prompt = build_prompt(job) + "\n\nJSON SCHEMA:\n" + SCHEMA.replace("{lang_name}", lang_name)
-        raw = _call_gemini(system, prompt)
+        raw = _call_llm(system, prompt)
         return normalize(raw, job)
     except Exception as e:
         if mode == "text" and (job.get("prompt") or "").strip():
