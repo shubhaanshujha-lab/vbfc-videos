@@ -1,0 +1,182 @@
+"""विषय / पूरे टेक्स्ट से दृश्य-वार स्क्रिप्ट (Gemini)। कुंजी न हो तो टेक्स्ट को सीधे दृश्यों में बाँटता है।"""
+import json, re
+from .common import env, http, log
+from .styles import get_style, OUTRO
+
+GEMINI_BASE = lambda: env("GEMINI_BASE", "https://generativelanguage.googleapis.com").rstrip("/")
+WPS = {"hi": 2.1, "en": 2.6}  # बोले गए शब्द प्रति सेकंड (लगभग)
+
+SYSTEM = """You write scripts for short and long social-media videos for VBFC Welfare Foundation
+(Viksit Bharat Fourth Column Welfare Foundation), a Section 8 non-profit working in the Bastar division of
+Chhattisgarh, India. Audience: ordinary people of Chhattisgarh/Bastar, many on mobile, many with limited
+reading time. Videos are narrated by a text-to-speech voice and shown with on-screen headlines and captions.
+
+HARD RULES
+- Output ONLY valid JSON matching the schema. No markdown.
+- Narration language: {lang_name}. For Hindi use Devanagari, simple spoken Hindi (not bookish Sanskritised),
+  short sentences. Write numbers, amounts and years in digits; write "रुपये" instead of the ₹ symbol, "प्रतिशत"
+  instead of %. No emojis, no hashtags, no stage directions, no quotation marks around the whole narration.
+- Never invent facts, figures, dates, scheme names, phone numbers, websites or quotes. If the user gave text, use
+  ONLY facts from it. If you are unsure of a fact, leave it out or phrase it cautiously.
+- No political party promotion, no communal/caste/religious hatred, no medical or legal guarantees.
+- Image prompts must be generic scenes (no real people, politicians, celebrities, logos, flags with text, or text
+  in the picture). Prefer Indian rural/urban everyday settings.
+STYLE: {tone}
+"""
+
+SCHEMA = """{
+  "title": "catchy video title, max 80 chars, {lang_name}",
+  "caption": "social caption: 2-4 short lines + a call to action, {lang_name}, no hashtags",
+  "scenes": [
+    {
+      "kind": "title | point | stat | quote",
+      "headline": "on-screen headline, max 8 words ({lang_name})",
+      "bullets": ["0-3 very short on-screen points, max 6 words each"],
+      "stat": {"value": "only for kind=stat, e.g. 18 वर्ष", "label": "short label"},
+      "narration": "what the voice says in this scene, {lang_name}",
+      "visual_query": "2-4 English words for a stock-footage search",
+      "image_prompt": "one English sentence describing a generic illustrative image, no text in image"
+    }
+  ]
+}"""
+
+
+def target_words(fmt: str, target_sec: int, lang: str) -> int:
+    return int(target_sec * WPS.get(lang, 2.1))
+
+
+def build_prompt(job: dict) -> str:
+    lang = job.get("lang", "hi")
+    fmt = job.get("fmt", "short")
+    tsec = int(job.get("target_sec") or (50 if fmt == "short" else 240))
+    words = target_words(fmt, tsec, lang)
+    n_scenes = max(5, min(8, round(tsec / 8))) if fmt == "short" else max(8, min(24, round(tsec / 16)))
+    mode = job.get("mode", "topic")
+    user = (job.get("prompt") or "").strip()
+    if mode == "text":
+        task = (f"The user supplied the FULL TEXT/STORY below. Turn it into a video script: keep every fact and the "
+                f"order of ideas, rewrite lightly into natural spoken {('Hindi' if lang == 'hi' else 'English')}. "
+                f"Do not add outside facts. Aim for about {words} words of narration in total "
+                f"(adjust within +-30% according to the text length; never pad).")
+    else:
+        task = (f"The user gave only a TOPIC/brief. Write an engaging, accurate script about it. "
+                f"Aim for about {words} words of narration in total.")
+    kind_hint = "First scene kind=title with a strong hook. Then " + \
+                f"about {n_scenes} scenes (kind point/stat/quote). Do NOT add a closing 'follow us' scene; it is added automatically."
+    return f"{task}\n{kind_hint}\nFormat: {'vertical short (9:16)' if fmt == 'short' else 'horizontal long video (16:9)'}, " \
+           f"about {tsec} seconds.\n\nUSER INPUT:\n\"\"\"\n{user}\n\"\"\""
+
+
+def _call_gemini(system: str, prompt: str) -> dict:
+    key = env("GEMINI_API_KEY")
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY नहीं मिली — GitHub repo → Settings → Secrets में GEMINI_API_KEY जोड़िए (या 'पूरा टेक्स्ट' मोड इस्तेमाल कीजिए)")
+    models = [m for m in [env("GEMINI_MODEL", "gemini-2.5-flash"), "gemini-flash-latest"] if m]
+    err = None
+    for m in dict.fromkeys(models):
+        url = f"{GEMINI_BASE()}/v1beta/models/{m}:generateContent"
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json", "maxOutputTokens": 16000},
+        }
+        r = http("POST", url, params={"key": key}, json=body, timeout=180)
+        if r.status_code != 200:
+            err = f"{m}: HTTP {r.status_code} {r.text[:200]}"
+            log("Gemini त्रुटि — " + err)
+            continue
+        try:
+            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception:
+            err = f"{m}: खाली उत्तर"
+            continue
+        txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
+        try:
+            return json.loads(txt)
+        except json.JSONDecodeError as e:
+            err = f"{m}: JSON ग़लत ({e})"
+    raise RuntimeError("AI स्क्रिप्ट नहीं बनी — " + str(err))
+
+
+def _clean(s) -> str:
+    s = re.sub(r"[#*_`~]+", "", str(s or ""))
+    s = re.sub(r"[\U0001F300-\U0001FAFF☀-➿]", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def split_text(text: str, lang: str, words_per_scene: int = 32) -> list:
+    """AI के बिना: वाक्यों को ~30 शब्द के दृश्यों में बाँटना।"""
+    text = re.sub(r"\s+", " ", text.strip())
+    sents = [s.strip() for s in re.split(r"(?<=[।.!?])\s+", text) if s.strip()]
+    scenes, cur = [], []
+    for s in sents:
+        cur.append(s)
+        if sum(len(x.split()) for x in cur) >= words_per_scene:
+            scenes.append(" ".join(cur)); cur = []
+    if cur:
+        if scenes and sum(len(x.split()) for x in cur) < 8:
+            scenes[-1] += " " + " ".join(cur)
+        else:
+            scenes.append(" ".join(cur))
+    out = []
+    for i, n in enumerate(scenes):
+        head = " ".join(n.split()[:7]).rstrip("।.,!? ")
+        out.append({"kind": "title" if i == 0 else "point", "headline": head, "bullets": [], "narration": n,
+                    "visual_query": "", "image_prompt": ""})
+    return out
+
+
+def normalize(raw: dict, job: dict) -> dict:
+    lang = job.get("lang", "hi")
+    scenes = []
+    for sc in (raw.get("scenes") or []):
+        nar = _clean(sc.get("narration"))
+        if not nar:
+            continue
+        kind = sc.get("kind") if sc.get("kind") in ("title", "point", "stat", "quote") else "point"
+        stat = sc.get("stat") if isinstance(sc.get("stat"), dict) else {}
+        scenes.append({
+            "kind": kind,
+            "headline": _clean(sc.get("headline"))[:90],
+            "bullets": [_clean(b)[:60] for b in (sc.get("bullets") or []) if _clean(b)][:3],
+            "stat": {"value": _clean(stat.get("value"))[:20], "label": _clean(stat.get("label"))[:50]} if stat.get("value") else None,
+            "narration": nar,
+            "visual_query": _clean(sc.get("visual_query"))[:60],
+            "image_prompt": _clean(sc.get("image_prompt"))[:300],
+        })
+    if not scenes:
+        raise RuntimeError("स्क्रिप्ट में कोई दृश्य नहीं")
+    scenes[0]["kind"] = "title"
+    if not scenes[0]["headline"]:
+        scenes[0]["headline"] = _clean(raw.get("title"))[:80]
+    for s in scenes:
+        if not s["headline"]:
+            s["headline"] = " ".join(s["narration"].split()[:6])
+    o = OUTRO[lang]
+    scenes.append({"kind": "outro", "headline": o["headline"], "bullets": [o["sub"]], "stat": None,
+                   "narration": o["narration"], "visual_query": "", "image_prompt": ""})
+    title = _clean(raw.get("title")) or scenes[0]["headline"]
+    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "scenes": scenes}
+
+
+def _clean_caption(c) -> str:
+    c = re.sub(r"[#*_`~]+", "", str(c or ""))
+    return re.sub(r"[ \t]+", " ", c).strip()
+
+
+def make_script(job: dict) -> dict:
+    lang = job.get("lang", "hi")
+    style = get_style(job.get("style", "ngo"))
+    mode = job.get("mode", "topic")
+    try:
+        lang_name = "Hindi" if lang == "hi" else "English"
+        system = SYSTEM.format(lang_name=lang_name, tone=style["tone"])
+        prompt = build_prompt(job) + "\n\nJSON SCHEMA:\n" + SCHEMA.replace("{lang_name}", lang_name)
+        raw = _call_gemini(system, prompt)
+        return normalize(raw, job)
+    except Exception as e:
+        if mode == "text" and (job.get("prompt") or "").strip():
+            log(f"AI के बिना टेक्स्ट सीधे बाँट रहा हूँ ({e})")
+            first = (job.get("prompt").strip().split("।")[0] or "")[:80]
+            return normalize({"title": first, "caption": first, "scenes": split_text(job["prompt"], lang)}, job)
+        raise
