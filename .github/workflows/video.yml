@@ -1,0 +1,51 @@
+name: VBFC videos
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: vbfc-video
+  cancel-in-progress: false
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: क्या कोई काम है?
+        id: peek
+        env:
+          PANEL_URL: ${{ secrets.PANEL_URL }}
+          WORKER_KEY: ${{ secrets.WORKER_KEY }}
+        run: |
+          r=$(curl -sS -m 40 -H "X-Worker-Key: $WORKER_KEY" "$PANEL_URL/vworker.php?action=peek" || echo '{}')
+          if echo "$r" | grep -q '"has":1'; then echo "has=1" >> "$GITHUB_OUTPUT"; echo "काम मिला"; else echo "has=0" >> "$GITHUB_OUTPUT"; echo "कोई काम नहीं"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.peek.outputs.has == '1'
+
+      - uses: actions/setup-python@v5
+        if: steps.peek.outputs.has == '1'
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: ffmpeg और ब्राउज़र
+        if: steps.peek.outputs.has == '1'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: वीडियो बनाएँ
+        if: steps.peek.outputs.has == '1'
+        env:
+          PANEL_URL: ${{ secrets.PANEL_URL }}
+          WORKER_KEY: ${{ secrets.WORKER_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_TTS_KEY: ${{ secrets.GOOGLE_TTS_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: python worker.py
