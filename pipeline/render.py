@@ -4,6 +4,7 @@ from .common import env, log, ffmpeg, duration, atomic_mp4
 from . import tts, music
 from .slides import (Painter, bg_slide, overlay, caption_png, split_caption, caption_box, caption_y, dims, ASSETS)
 from .visuals import Visuals
+from . import usermedia
 from .styles import get_style
 
 FPS = 30
@@ -16,7 +17,7 @@ def scene_pad(i: int, n: int, d: float) -> float:
     return lead, d + lead + tail
 
 
-def render_scene(i, n, orient, bg, ov_png, caps, dur, out):
+def render_scene(i, n, orient, bg, ov_png, caps, dur, out, logo=None):
     """caps: [(png, secs), ...]"""
     W, H = dims(orient)
     N = max(1, round(dur * FPS))
@@ -28,8 +29,13 @@ def render_scene(i, n, orient, bg, ov_png, caps, dur, out):
     inputs = []
     if bg["type"] == "video":
         inputs += ["-stream_loop", "-1", "-i", bg["path"]]
-        bgf = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS},"
-               f"trim=duration={dur:.3f},setpts=PTS-STARTPTS[bg]")
+        if bg.get("fit"):  # चौखटा अलग: धुँधली पृष्ठभूमि पर पूरा वीडियो बीच में
+            bgf = (f"[0:v]split=2[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=40:6,eq=brightness=-0.12[bb];"
+                   f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[ff];[bb][ff]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={FPS},"
+                   f"trim=duration={dur:.3f},setpts=PTS-STARTPTS[bg]")
+        else:
+            bgf = (f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS},"
+                   f"trim=duration={dur:.3f},setpts=PTS-STARTPTS[bg]")
     else:
         inputs += ["-i", bg["path"]]
         z = f"1+0.10*on/{N}" if i % 2 == 0 else f"1.10-0.10*on/{N}"
@@ -38,6 +44,13 @@ def render_scene(i, n, orient, bg, ov_png, caps, dur, out):
                f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={N}:s={W}x{H}:fps={FPS}[bg]")
     inputs += ["-framerate", str(FPS), "-i", ov_png, "-f", "concat", "-safe", "0", "-i", lst]
     cy = caption_y(orient)
+    logo_f, logo_chain = "", ""
+    if logo:
+        inputs += ["-i", logo]
+        lw = 190 if orient == "v" else 170
+        lx, ly = (W - lw - 48, 150) if orient == "v" else (W - lw - 60, 130)
+        logo_f = (f"[3:v]format=rgba,scale={lw}:-1,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS[lg];")
+        logo_chain = f"[a2][lg]overlay={lx}:{ly}:format=auto"
     fade = ""
     if i == 0:
         fade = ",fade=t=in:st=0:d=0.3"
@@ -47,7 +60,10 @@ def render_scene(i, n, orient, bg, ov_png, caps, dur, out):
           f"[1:v]format=rgba,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
           f"fade=t=in:st=0:d={0.15 if i == 0 else 0.3}:alpha=1[ov];"
           f"[2:v]format=rgba,fps={FPS},setpts=PTS-STARTPTS[cap];"
-          f"[bg][ov]overlay=0:0:format=auto[a];[a][cap]overlay=0:{cy}:format=auto,trim=duration={dur:.3f},setpts=PTS-STARTPTS{fade},format=yuv420p[v]")
+          f"{logo_f}"
+          f"[bg][ov]overlay=0:0:format=auto[a];"
+          + (f"[a][cap]overlay=0:{cy}:format=auto[a2];{logo_chain}" if logo else f"[a][cap]overlay=0:{cy}:format=auto")
+          + f",trim=duration={dur:.3f},setpts=PTS-STARTPTS{fade},format=yuv420p[v]")
 
     def build(tmp):
         ffmpeg(*inputs, "-filter_complex", fc, "-map", "[v]", *ENC, "-t", f"{dur:.3f}", tmp)
@@ -67,6 +83,12 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     n = len(scenes)
     vis = Visuals(job.get("visuals", "mix"), orient, style_key, work)
     npoints = sum(1 for s in scenes if s["kind"] in ("point", "stat", "quote"))
+    umedia = job.get("_media") or {}          # {id: {path, kind, role}}
+    uassign = usermedia.assign(scenes, job, umedia) if umedia else {}
+    logo_item = umedia.get(job.get("logo_id")) if job.get("logo_id") else None
+    logo_path = logo_item["path"] if logo_item and os.path.exists(logo_item["path"]) else None
+    if uassign:
+        log(f"आपकी मीडिया {len(uassign)} दृश्यों में लगेगी")
     plan = []
     narr_parts = []
 
@@ -76,7 +98,9 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
             wav = os.path.join(work, f"n{i}.wav")
             d = tts.synth(sc["narration"], lang, gender, wav)
             lead, dur = scene_pad(i, n, d)
-            bg = vis.get(i, sc)
+            bg = usermedia.prepare(uassign[i], orient, work, i) if i in uassign else None
+            if bg is None:
+                bg = vis.get(i, sc)
             if bg["type"] == "none":
                 bgp = os.path.join(work, f"bg{i}.jpg")
                 bg_slide(P, style_key, orient, i, bgp)
@@ -104,7 +128,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     files = [os.path.join(work, f"scene{p['i']}.mp4") for p in plan]
     workers = int(env("RENDER_WORKERS", "2"))
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(render_scene, p["i"], n, orient, p["bg"], p["ov"], p["caps"], p["dur"], files[k])
+        futs = [ex.submit(render_scene, p["i"], n, orient, p["bg"], p["ov"], p["caps"], p["dur"], files[k], logo_path)
                 for k, p in enumerate(plan)]
         for k, f in enumerate(futs):
             f.result()

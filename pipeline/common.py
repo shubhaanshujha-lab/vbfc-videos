@@ -53,3 +53,22 @@ def atomic_mp4(final: str, build) -> None:
 
 def which(name: str) -> bool:
     return shutil.which(name) is not None
+
+
+def probe_dims(path: str):
+    """(चौड़ाई, ऊँचाई) जैसी स्क्रीन पर दिखेगी (फ़ोन के घुमाए वीडियो का rotation जोड़कर); न मिले तो None।"""
+    try:
+        p = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                 "stream=width,height:stream_side_data=rotation:stream_tags=rotate", "-of", "json", path])
+        st = json.loads(p.stdout)["streams"][0]
+        w, h = int(st["width"]), int(st["height"])
+        rot = 0
+        for sd in st.get("side_data_list", []) or []:
+            if "rotation" in sd:
+                rot = int(float(sd["rotation"]))
+        rot = rot or int(float((st.get("tags") or {}).get("rotate", 0) or 0))
+        if abs(rot) % 180 == 90:
+            w, h = h, w
+        return w, h
+    except Exception:
+        return None
