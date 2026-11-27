@@ -45,7 +45,7 @@ def render_scene(i, n, orient, bg, ov_png, caps, dur, out):
         fade += f",fade=t=out:st={max(0.0, dur - 0.5):.3f}:d=0.5"
     fc = (f"{bgf};"
           f"[1:v]format=rgba,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
-          f"fade=t=in:st=0:d=0.45:alpha=1[ov];"
+          f"fade=t=in:st=0:d={0.15 if i == 0 else 0.3}:alpha=1[ov];"
           f"[2:v]format=rgba,fps={FPS},setpts=PTS-STARTPTS[cap];"
           f"[bg][ov]overlay=0:0:format=auto[a];[a][cap]overlay=0:{cy}:format=auto,trim=duration={dur:.3f},setpts=PTS-STARTPTS{fade},format=yuv420p[v]")
 
@@ -88,7 +88,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
                 pn += 1
             ov = os.path.join(work, f"ov{i}.png")
             overlay(P, sc, style_key, orient, pn, npoints, lang, photo, ov)
-            maxc = 58 if orient == "v" else 82
+            maxc = 44 if orient == "v" else 64
             chunks = split_caption(sc["narration"], maxc)
             tot = sum(len(c) for c in chunks) or 1
             caps = []

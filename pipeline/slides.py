@@ -96,9 +96,9 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
     head = esc(scene.get("headline"))
     bullets = scene.get("bullets") or []
     pad = 64 if v else 96
-    top = {"title": 560, "point": 400, "stat": 430, "quote": 420, "outro": 470}[k] if v else {"title": 300, "point": 230, "stat": 250, "quote": 240, "outro": 200}[k]
-    hs = {"title": 104, "point": 86, "stat": 62, "quote": 76, "outro": 96}[k] if v else {"title": 96, "point": 80, "stat": 60, "quote": 72, "outro": 100}[k]
-    maxw = W - 2 * pad if v else 1180
+    top = {"title": 520, "point": 380, "stat": 410, "quote": 400, "outro": 470}[k] if v else {"title": 260, "point": 200, "stat": 210, "quote": 210, "outro": 170}[k]
+    hs = {"title": 118, "point": 96, "stat": 70, "quote": 84, "outro": 96}[k] if v else {"title": 132, "point": 108, "stat": 80, "quote": 96, "outro": 110}[k]
+    maxw = W - 2 * pad if v else 1400
     scrim = ("linear-gradient(180deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,0) 22%,rgba(0,0,0,0) 38%,rgba(0,0,0,.78) 100%)"
              if photo else "linear-gradient(180deg,rgba(0,0,0,.18) 0%,rgba(0,0,0,0) 25%,rgba(0,0,0,.35) 100%)")
     if photo and not v:
@@ -119,11 +119,11 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
         border-radius:{30 if v else 26}px;background:{acc};color:#1a1a1a;font-weight:800;font-size:{64 if v else 56}px;margin-bottom:24px;padding:0 18px}}
     .of{{font-size:{30 if v else 28}px;font-weight:600;margin-left:14px;opacity:.9}}
     ul{{list-style:none;margin:30px 0 0;padding:0}}
-    li{{font-size:{48 if v else 44}px;font-weight:600;line-height:1.3;margin-bottom:16px;padding:10px 26px 12px 22px;display:table;
+    li{{font-size:{54 if v else 58}px;font-weight:600;line-height:1.3;margin-bottom:16px;padding:10px 26px 12px 22px;display:table;
         background:rgba(0,0,0,.38);border-left:10px solid {acc};border-radius:10px;text-shadow:0 2px 10px rgba(0,0,0,.4)}}
-    .sub{{font-size:{46 if v else 42}px;font-weight:600;margin-top:22px;opacity:.95;text-shadow:0 2px 12px rgba(0,0,0,.5)}}
-    .stat{{font-size:{190 if v else 170}px;font-weight:800;color:{acc};line-height:1.05;text-shadow:0 6px 26px rgba(0,0,0,.5)}}
-    .lbl{{font-size:{58 if v else 52}px;font-weight:700;margin-top:6px}}
+    .sub{{font-size:{52 if v else 56}px;font-weight:600;margin-top:22px;opacity:.95;text-shadow:0 2px 12px rgba(0,0,0,.5)}}
+    .stat{{font-size:{210 if v else 230}px;font-weight:800;color:{acc};line-height:1.05;text-shadow:0 6px 26px rgba(0,0,0,.5)}}
+    .lbl{{font-size:{64 if v else 68}px;font-weight:700;margin-top:6px}}
     .q{{font-size:{210 if v else 190}px;line-height:.7;color:{acc};font-weight:800;height:{110 if v else 100}px}}
     .out{{position:absolute;left:0;top:{top}px;width:{W}px;text-align:center}}
     .out .card{{width:{380 if v else 320}px;height:{380 if v else 320}px;border-radius:60px;background:#fff;margin:0 auto 40px;
@@ -159,7 +159,7 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
 
 # ---------------------------------------------------------------- कैप्शन (बोले गए शब्द)
 def caption_box(orient):
-    return (1080, 360) if orient == "v" else (1920, 240)
+    return (1080, 380) if orient == "v" else (1920, 270)
 
 
 def caption_y(orient):
@@ -191,7 +191,7 @@ def caption_png(p: Painter, text: str, orient: str, out: str):
     cw, ch = caption_box(orient)
     css = f"""
     .w{{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center}}
-    .t{{max-width:{940 if v else 1560}px;text-align:center;color:#fff;font-weight:700;font-size:{54 if v else 50}px;line-height:1.32;
-        background:rgba(0,0,0,.6);padding:14px 34px 18px;border-radius:26px;text-shadow:0 2px 8px rgba(0,0,0,.6)}}
+    .t{{max-width:{980 if v else 1680}px;text-align:center;color:#fff;font-weight:800;font-size:{62 if v else 64}px;line-height:1.3;
+        background:rgba(0,0,0,.66);padding:14px 34px 18px;border-radius:26px;text-shadow:0 2px 8px rgba(0,0,0,.6)}}
     """
     p.shot(f"<div class='w'><div class='t'>{esc(text)}</div></div>", css, cw, ch, out, transparent=True)

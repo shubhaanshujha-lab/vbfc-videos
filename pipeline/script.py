@@ -21,6 +21,19 @@ HARD RULES
 - No political party promotion, no communal/caste/religious hatred, no medical or legal guarantees.
 - Image prompts must be generic scenes (no real people, politicians, celebrities, logos, flags with text, or text
   in the picture). Prefer Indian rural/urban everyday settings.
+
+MAKE IT WATCHABLE (this decides whether people watch or scroll away)
+- Scene 1 is a HOOK, spoken in the first 3 seconds: a surprising fact FROM THE GIVEN MATERIAL, a direct question to
+  the viewer, or a bold promise ("इस वीडियो में जानिए ..."). Max 14 words. Never start with greetings, "आज हम बात
+  करेंगे", "नमस्कार" or the bare topic name.
+- Keep it moving: every scene narration is ONE idea, 12-22 words, spoken in 5-9 seconds. Short, punchy sentences,
+  spoken Hindi. Use "आप" and direct address; add a concrete example or number from the material where you can.
+- Headline: max 6 words, big and bold, not a copy of the narration. Bullets: 0-2, max 5 words each.
+- Build curiosity: tease the best point early ("आख़िर में सबसे ज़रूरी बात बताऊँगा"), then deliver it.
+- Finish with one clear takeaway and a call to action in the last scene's narration: share with someone who needs
+  it / save it / comment a question. (The "follow VBFC" scene is added automatically.)
+- visual_query and image_prompt must be CONCRETE and DIFFERENT in every scene (specific people doing specific
+  things, places, objects), so the video never repeats the same picture.
 STYLE: {tone}
 """
 
@@ -50,7 +63,7 @@ def build_prompt(job: dict) -> str:
     fmt = job.get("fmt", "short")
     tsec = int(job.get("target_sec") or (50 if fmt == "short" else 240))
     words = target_words(fmt, tsec, lang)
-    n_scenes = max(5, min(8, round(tsec / 8))) if fmt == "short" else max(8, min(24, round(tsec / 16)))
+    n_scenes = max(6, min(12, round(tsec / 6))) if fmt == "short" else max(12, min(36, round(tsec / 9)))
     mode = job.get("mode", "topic")
     user = (job.get("prompt") or "").strip()
     if mode == "text":
@@ -61,7 +74,7 @@ def build_prompt(job: dict) -> str:
     else:
         task = (f"The user gave only a TOPIC/brief. Write an engaging, accurate script about it. "
                 f"Aim for about {words} words of narration in total.")
-    kind_hint = "First scene kind=title with a strong hook. Then " + \
+    kind_hint = "First scene kind=title and it must be a strong 3-second hook (see MAKE IT WATCHABLE). Then " + \
                 f"about {n_scenes} scenes (kind point/stat/quote). Do NOT add a closing 'follow us' scene; it is added automatically."
     return f"{task}\n{kind_hint}\nFormat: {'vertical short (9:16)' if fmt == 'short' else 'horizontal long video (16:9)'}, " \
            f"about {tsec} seconds.\n\nUSER INPUT:\n\"\"\"\n{user}\n\"\"\""

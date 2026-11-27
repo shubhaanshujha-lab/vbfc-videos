@@ -1,6 +1,6 @@
 """दृश्य: Pexels (फ़ोटो/क्लिप), AI तस्वीर (Pollinations), या सिर्फ़ डिज़ाइन की हुई स्लाइड।
 जो स्रोत विफल हो, अगला आज़माया जाता है; आख़िर में हमेशा डिज़ाइन स्लाइड।"""
-import os, random, urllib.parse
+import os, random, time, urllib.parse
 from .common import env, http, log, ffmpeg
 from .styles import get_style
 
@@ -15,7 +15,9 @@ class Visuals:
         self.used = set()
         self.rnd = random.Random(seed)
         self.W, self.H = (1080, 1920) if orient == "v" else (1920, 1080)
-        self.ai_fail = 0
+        self.ai_fail = 0      # लगातार विफलताएँ (सफलता पर शून्य)
+        self.pool = []        # अब तक मिली पृष्ठभूमियाँ: कुछ न मिले तो इन्हीं को दोबारा (नए ज़ूम के साथ) बरतना
+        self._last_ai = 0.0
 
     # ---- स्रोतों का क्रम ----
     def order(self, idx: int, kind: str) -> list:
@@ -25,28 +27,31 @@ class Visuals:
             return ["stock", "ai"] if env("PEXELS_API_KEY") else ["ai"]
         if self.mode == "ai":
             return ["ai", "stock"]
-        # mix: शीर्षक -> स्टॉक, फिर बारी-बारी (स्टॉक, AI, स्लाइड)
-        cyc = ["stock", "ai", "slide"]
-        pick = cyc[idx % 3]
-        if kind == "title":
-            pick = "stock"
-        if pick == "slide":
-            return []
-        return [pick, "ai" if pick == "stock" else "stock"]
+        # mix: हर दृश्य में असली फ़ोटो/क्लिप चाहिए। कुंजी हो तो स्टॉक (चलता हुआ क्लिप) पहले, वरना AI तस्वीर
+        if env("PEXELS_API_KEY"):
+            return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
+        return ["ai"]
 
     def get(self, idx: int, scene: dict):
         """-> {'type': 'image'|'video'|'none', 'path': ...}"""
         for src in self.order(idx, scene.get("kind", "point")):
-            if src == "ai" and self.ai_fail >= 3:
+            if src == "ai" and self.ai_fail >= 5:
                 continue
             try:
                 res = self._stock(idx, scene) if src == "stock" else self._ai(idx, scene)
                 if res:
+                    if src == "ai":
+                        self.ai_fail = 0
+                    self.pool.append(res)
                     return res
             except Exception as e:
                 log(f"दृश्य {idx + 1}: {src} विफल ({str(e)[:140]})")
                 if src == "ai":
                     self.ai_fail += 1
+        if self.pool and self.mode != "slides" and scene.get("kind") != "outro":
+            res = dict(self.rnd.choice(self.pool))  # खाली ग्रेडिएंट से बेहतर: पुरानी तस्वीर, नए ज़ूम के साथ
+            log(f"दृश्य {idx + 1}: नई तस्वीर नहीं मिली, पहले की दोबारा")
+            return res
         return {"type": "none", "path": None}
 
     # ---- Pexels ----
@@ -100,10 +105,21 @@ class Visuals:
         prompt += ", documentary photography style, natural light, realistic, no text, no watermark, no logo"
         w, h = (768, 1344) if self.orient == "v" else (1344, 768)
         url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
-        r = http("GET", url, params={"width": w, "height": h, "nologo": "true", "seed": 1000 + idx, "model": "flux"},
-                 timeout=150, tries=2)
-        ct = r.headers.get("content-type", "")
-        if r.status_code != 200 or not ct.startswith("image/") or len(r.content) < 5000:
+        wait = 4.0 - (time.time() - self._last_ai)  # मुफ़्त सेवा तेज़ी से अनुरोध करने पर मना कर देती है
+        if wait > 0:
+            time.sleep(wait)
+        r = None
+        for k, model in enumerate(("flux", "")):
+            prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k}
+            if model:
+                prm["model"] = model
+            r = http("GET", url, params=prm, timeout=150, tries=3)
+            self._last_ai = time.time()
+            ct = r.headers.get("content-type", "")
+            if r.status_code == 200 and ct.startswith("image/") and len(r.content) >= 5000:
+                break
+            time.sleep(5)
+        else:
             raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")
         out = os.path.join(self.work, f"bg{idx}.jpg")
         with open(out, "wb") as f:
