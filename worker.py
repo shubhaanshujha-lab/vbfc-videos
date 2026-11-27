@@ -29,6 +29,38 @@ def api(action: str, data=None, files=None, tries=3):
     raise RuntimeError(f"पैनल से बात नहीं हुई ({action}): {last}")
 
 
+def fetch_media(job: dict, work: str) -> dict:
+    """पैनल से इस काम की मीडिया उतारता है -> {id: {path, kind, role}}। जो न उतरे उसे छोड़ देता है।"""
+    got = {}
+    d = os.path.join(work, "media")
+    os.makedirs(d, exist_ok=True)
+    for m in job.get("media") or []:
+        path = os.path.join(d, f"{m['id']}.{m.get('ext') or 'bin'}")
+        ok = False
+        for i in range(3):
+            try:
+                with requests.get(f"{PANEL}/vworker.php", params={"action": "media", "id": m["id"]},
+                                  headers={"X-Worker-Key": KEY}, stream=True, timeout=600) as r:
+                    if r.status_code == 404:
+                        break
+                    r.raise_for_status()
+                    with open(path, "wb") as f:
+                        for chunk in r.iter_content(1 << 20):
+                            f.write(chunk)
+                ok = True
+                break
+            except Exception as e:
+                log(f"मीडिया #{m['id']} उतरी नहीं ({str(e)[:100]})")
+                time.sleep(3 * (i + 1))
+        if ok:
+            got[int(m["id"])] = {"path": path, "kind": m["kind"], "role": m.get("role", "scene")}
+        else:
+            log(f"मीडिया #{m['id']} छोड़ दी")
+    if got:
+        log(f"आपकी मीडिया उतरी: {len(got)} फ़ाइल")
+    return got
+
+
 def process(job: dict) -> None:
     jid = job["id"]
     log(f"== काम #{jid}: {job.get('style')} / {job.get('fmt')} / {job.get('mode')} ==")
@@ -43,6 +75,7 @@ def process(job: dict) -> None:
     work = tempfile.mkdtemp(prefix=f"vbfc{jid}_")
     out = os.path.join(work, "out")
     try:
+        job["_media"] = fetch_media(job, work)
         res = render.build_video(job, script, os.path.join(work, "w"), out)
         mb = os.path.getsize(res["video"]) / 1e6
         log(f"वीडियो तैयार: {res['duration']:.0f}s, {mb:.1f} MB — अपलोड")
