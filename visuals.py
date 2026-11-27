@@ -1,0 +1,184 @@
+"""दृश्य: Pexels (फ़ोटो/क्लिप), AI तस्वीर (Pollinations), या सिर्फ़ डिज़ाइन की हुई स्लाइड।
+जो स्रोत विफल हो, अगला आज़माया जाता है; आख़िर में हमेशा डिज़ाइन स्लाइड।"""
+import os, random, time, urllib.parse
+from .common import env, http, log, ffmpeg
+from .styles import get_style
+
+PEXELS_BASE = lambda: env("PEXELS_BASE", "https://api.pexels.com").rstrip("/")
+PIXABAY_BASE = lambda: env("PIXABAY_BASE", "https://pixabay.com").rstrip("/")
+AI_IMG_BASE = lambda: env("AI_IMG_BASE", "https://image.pollinations.ai").rstrip("/")
+
+
+class Visuals:
+    def __init__(self, mode: str, orient: str, style_key: str, work: str, seed: int = 7):
+        self.mode, self.orient, self.work = mode, orient, work
+        self.style = get_style(style_key)
+        self.used = set()
+        self.rnd = random.Random(seed)
+        self.W, self.H = (1080, 1920) if orient == "v" else (1920, 1080)
+        self.ai_fail = 0      # लगातार विफलताएँ (सफलता पर शून्य)
+        self.pool = []        # अब तक मिली पृष्ठभूमियाँ: कुछ न मिले तो इन्हीं को दोबारा (नए ज़ूम के साथ) बरतना
+        self._last_ai = 0.0
+
+    # ---- स्रोतों का क्रम ----
+    def order(self, idx: int, kind: str) -> list:
+        if self.mode == "slides" or kind == "outro":
+            return []
+        if self.mode == "stock":
+            return ["stock", "ai"] if env("PEXELS_API_KEY") else ["ai"]
+        if self.mode == "ai":
+            return ["ai", "stock"]
+        # mix: हर दृश्य में असली फ़ोटो/क्लिप चाहिए। कुंजी हो तो स्टॉक (चलता हुआ क्लिप) पहले, वरना AI तस्वीर
+        if env("PEXELS_API_KEY") or env("PIXABAY_API_KEY"):
+            return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
+        return ["ai"]
+
+    def get(self, idx: int, scene: dict):
+        """-> {'type': 'image'|'video'|'none', 'path': ...}"""
+        for src in self.order(idx, scene.get("kind", "point")):
+            if src == "ai" and self.ai_fail >= 5:
+                continue
+            try:
+                res = self._stock(idx, scene) if src == "stock" else self._ai(idx, scene)
+                if res:
+                    if src == "ai":
+                        self.ai_fail = 0
+                    self.pool.append(res)
+                    return res
+            except Exception as e:
+                log(f"दृश्य {idx + 1}: {src} विफल ({str(e)[:140]})")
+                if src == "ai":
+                    self.ai_fail += 1
+        if self.pool and self.mode != "slides" and scene.get("kind") != "outro":
+            res = dict(self.rnd.choice(self.pool))  # खाली ग्रेडिएंट से बेहतर: पुरानी तस्वीर, नए ज़ूम के साथ
+            log(f"दृश्य {idx + 1}: नई तस्वीर नहीं मिली, पहले की दोबारा")
+            return res
+        return {"type": "none", "path": None}
+
+    # ---- Pexels ----
+    def _queries(self, scene):
+        q = scene.get("visual_query") or ""
+        return [x for x in [q, self.rnd.choice(self.style["queries"])] if x]
+
+    def _stock(self, idx, scene):
+        """स्टॉक: पहले Pexels (key हो तो), फिर Pixabay।"""
+        res = None
+        if env("PEXELS_API_KEY"):
+            try:
+                res = self._pexels(idx, scene)
+            except Exception as e:
+                log(f"दृश्य {idx + 1}: Pexels विफल ({str(e)[:100]})")
+        if not res and env("PIXABAY_API_KEY"):
+            res = self._pixabay(idx, scene)
+        return res
+
+    # ---- Pixabay (मुफ़्त key, फ़ोटो + वीडियो) ----
+    def _pixabay(self, idx, scene):
+        key = env("PIXABAY_API_KEY")
+        base = PIXABAY_BASE()
+        v = self.orient == "v"
+        for q in self._queries(scene):
+            q = q[:90]
+            if env("PIXABAY_VIDEOS", "1") == "1":
+                r = http("GET", f"{base}/api/videos/", params={"key": key, "q": q, "safesearch": "true", "per_page": 20}, timeout=40)
+                if r.status_code == 200:
+                    hits = [h for h in r.json().get("hits", []) if ("pv", h["id"]) not in self.used]
+                    self.rnd.shuffle(hits)
+                    for h in hits:
+                        for size in ("medium", "large", "small"):
+                            f = (h.get("videos") or {}).get(size) or {}
+                            w, hh = f.get("width") or 0, f.get("height") or 0
+                            if f.get("url") and w and hh and ((hh >= w) if v else (w >= hh)) and max(w, hh) >= 900:
+                                out = os.path.join(self.work, f"bg{idx}.mp4")
+                                self._download(f["url"], out)
+                                self.used.add(("pv", h["id"]))
+                                return {"type": "video", "path": out}
+            r = http("GET", f"{base}/api/", params={"key": key, "q": q, "image_type": "photo", "safesearch": "true",
+                                                    "orientation": "vertical" if v else "horizontal", "min_width": 700,
+                                                    "per_page": 20}, timeout=40)
+            if r.status_code == 200:
+                hits = [h for h in r.json().get("hits", []) if ("pp", h["id"]) not in self.used]
+                self.rnd.shuffle(hits)
+                for h in hits:
+                    url = h.get("largeImageURL") or h.get("webformatURL")
+                    if url:
+                        out = os.path.join(self.work, f"bg{idx}.jpg")
+                        self._download(url, out)
+                        self.used.add(("pp", h["id"]))
+                        return {"type": "image", "path": out}
+        return None
+
+    # ---- Pexels ----
+    def _pexels(self, idx, scene):
+        key = env("PEXELS_API_KEY")
+        if not key:
+            return None
+        hdr = {"Authorization": key}
+        ori = "portrait" if self.orient == "v" else "landscape"
+        want_clip = env("PEXELS_VIDEOS", "1") == "1"
+        for q in self._queries(scene):
+            if want_clip:
+                r = http("GET", f"{PEXELS_BASE()}/videos/search", headers=hdr,
+                         params={"query": q, "orientation": ori, "size": "medium", "per_page": 12}, timeout=40)
+                if r.status_code == 200:
+                    vids = [v for v in r.json().get("videos", []) if ("v", v["id"]) not in self.used]
+                    self.rnd.shuffle(vids)
+                    for v in vids:
+                        files = [f for f in v.get("video_files", []) if f.get("file_type") == "video/mp4"
+                                 and 700 <= (f.get("width") or 0) <= 1920]
+                        if not files:
+                            continue
+                        files.sort(key=lambda f: abs((f["width"] if self.orient == "v" else f["width"]) - (1080 if self.orient == "v" else 1280)))
+                        out = os.path.join(self.work, f"bg{idx}.mp4")
+                        self._download(files[0]["link"], out)
+                        self.used.add(("v", v["id"]))
+                        return {"type": "video", "path": out}
+            r = http("GET", f"{PEXELS_BASE()}/v1/search", headers=hdr,
+                     params={"query": q, "orientation": ori, "per_page": 15}, timeout=40)
+            if r.status_code == 200:
+                ph = [p for p in r.json().get("photos", []) if ("p", p["id"]) not in self.used]
+                self.rnd.shuffle(ph)
+                if ph:
+                    src = ph[0]["src"]
+                    url = src.get("large2x") or src.get("large") or src.get("original")
+                    out = os.path.join(self.work, f"bg{idx}.jpg")
+                    self._download(url, out)
+                    self.used.add(("p", ph[0]["id"]))
+                    return {"type": "image", "path": out}
+        return None
+
+    # ---- AI तस्वीर ----
+    def _ai(self, idx, scene):
+        prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
+        if not prompt.strip():
+            return None
+        prompt += ", documentary photography style, natural light, realistic, no text, no watermark, no logo"
+        w, h = (768, 1344) if self.orient == "v" else (1344, 768)
+        url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
+        wait = 4.0 - (time.time() - self._last_ai)  # मुफ़्त सेवा तेज़ी से अनुरोध करने पर मना कर देती है
+        if wait > 0:
+            time.sleep(wait)
+        r = None
+        for k, model in enumerate(("flux", "")):
+            prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k}
+            if model:
+                prm["model"] = model
+            r = http("GET", url, params=prm, timeout=150, tries=3)
+            self._last_ai = time.time()
+            ct = r.headers.get("content-type", "")
+            if r.status_code == 200 and ct.startswith("image/") and len(r.content) >= 5000:
+                break
+            time.sleep(5)
+        else:
+            raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")
+        out = os.path.join(self.work, f"bg{idx}.jpg")
+        with open(out, "wb") as f:
+            f.write(r.content)
+        return {"type": "image", "path": out}
+
+    def _download(self, url, out):
+        r = http("GET", url, timeout=240, stream=False)
+        if r.status_code != 200 or len(r.content) < 5000:
+            raise RuntimeError(f"डाउनलोड HTTP {r.status_code}")
+        with open(out, "wb") as f:
+            f.write(r.content)
