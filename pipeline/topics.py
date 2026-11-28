@@ -155,7 +155,7 @@ def make_ideas(ctx):
     n = int(ctx.get("n") or 10)
     sources, notes = gather()
     log(f"स्रोत: {len(sources)} शीर्षक" + (" | " + "; ".join(notes) if notes else ""))
-    raw = _call_llm(SYSTEM.format(n=n), build_prompt(sources, ctx))
+    raw = _call_llm(SYSTEM.format(n=n), build_prompt(sources, ctx), ctx.get("model") or "")
     ideas = normalize(raw, sources, n)
     if not ideas:
         raise RuntimeError("AI से कोई उपयोगी सुझाव नहीं बना")

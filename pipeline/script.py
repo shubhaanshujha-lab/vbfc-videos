@@ -111,13 +111,13 @@ def _call_gemini(system: str, prompt: str) -> dict:
     raise RuntimeError("AI स्क्रिप्ट नहीं बनी — " + str(err))
 
 
-def _call_claude(system: str, prompt: str) -> dict:
+def _call_claude(system: str, prompt: str, model_pref: str = "") -> dict:
     """Anthropic Claude API (Haiku/Sonnet)। मॉडल बदलना हो तो ANTHROPIC_MODEL secret/env।"""
     key = env("ANTHROPIC_API_KEY")
     if not key:
         raise RuntimeError("ANTHROPIC_API_KEY नहीं है")
     base = env("ANTHROPIC_BASE", "https://api.anthropic.com").rstrip("/")
-    models = [m for m in [env("ANTHROPIC_MODEL"), "claude-sonnet-5-5", "claude-haiku-5-5"] if m]
+    models = [m for m in [model_pref, env("ANTHROPIC_MODEL"), "claude-sonnet-5-5", "claude-haiku-5-5"] if m]
     err = None
     allerr = []
     for model in dict.fromkeys(models):
@@ -174,7 +174,7 @@ def _call_groq(system: str, prompt: str) -> dict:
         raise RuntimeError(f"Groq: JSON ग़लत ({e})")
 
 
-def _call_llm(system: str, prompt: str) -> dict:
+def _call_llm(system: str, prompt: str, model: str = "") -> dict:
     """क्रम: Claude -> Gemini -> Groq (जिसकी key हो; एक विफल हो तो अगला)।"""
     errs = []
     for name, key_env, fn in (("Claude", "ANTHROPIC_API_KEY", _call_claude), ("Gemini", "GEMINI_API_KEY", _call_gemini),
@@ -182,7 +182,7 @@ def _call_llm(system: str, prompt: str) -> dict:
         if not (env(key_env) or (name == "Groq" and env("AI_API_KEY"))):
             continue
         try:
-            return fn(system, prompt)
+            return fn(system, prompt, model) if name == "Claude" else fn(system, prompt)
         except Exception as e:
             errs.append(f"{name}: {e}")
             log(f"{name} से स्क्रिप्ट नहीं बनी ({str(e)[:120]}) — अगला विकल्प, अगर हो")
@@ -266,7 +266,7 @@ def make_script(job: dict) -> dict:
         lang_name = "Hindi" if lang == "hi" else "English"
         system = SYSTEM.format(lang_name=lang_name, tone=style["tone"])
         prompt = build_prompt(job) + "\n\nJSON SCHEMA:\n" + SCHEMA.replace("{lang_name}", lang_name)
-        raw = _call_llm(system, prompt)
+        raw = _call_llm(system, prompt, job.get("ai_model") or "")
         return normalize(raw, job)
     except Exception as e:
         if mode == "text" and (job.get("prompt") or "").strip():
