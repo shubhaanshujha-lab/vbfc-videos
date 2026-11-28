@@ -88,10 +88,35 @@ def process(job: dict) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def topics_run() -> None:
+    """रोज़/माँग पर विषय-सुझाव का काम (पैनल की कतार में हो तो)।"""
+    try:
+        r = api("topics_claim")
+    except Exception as e:
+        log(f"सुझाव-कतार नहीं पढ़ सका ({str(e)[:100]})")
+        return
+    run = r.get("run")
+    if not run:
+        return
+    log(f"== विषय-सुझाव #{run['id']} ==")
+    try:
+        from pipeline import topics
+        ideas, notes = topics.make_ideas(run)
+        api("topics_done", data={"id": run["id"], "ideas": json.dumps(ideas, ensure_ascii=False), "note": "; ".join(notes)[:300]})
+        log(f"सुझाव पैनल में पहुँच गए: {len(ideas)}")
+    except Exception as e:
+        traceback.print_exc()
+        try:
+            api("topics_fail", data={"id": run["id"], "error": str(e)[:900]})
+        except Exception as e2:
+            log(f"सुझाव की विफलता दर्ज नहीं हो सकी: {e2}")
+
+
 def main() -> int:
     if not PANEL or not KEY:
         log("PANEL_URL / WORKER_KEY secrets नहीं मिले")
         return 2
+    topics_run()
     t0 = time.time()
     done = 0
     for _ in range(MAX_JOBS):
