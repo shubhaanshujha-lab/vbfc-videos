@@ -53,13 +53,12 @@ def render_scene(i, n, orient, bg, ov_png, caps, dur, out, logo=None):
         logo_f = (f"[3:v]format=rgba,scale={lw}:-1,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS[lg];")
         logo_chain = f"[a2][lg]overlay={lx}:{ly}:format=auto"
     fade = ""
-    if i == 0:
-        fade = ",fade=t=in:st=0:d=0.3"
+    # पहले दृश्य में काले से फ़ेड-इन नहीं: Instagram/Facebook पहला फ़्रेम कवर बनाते हैं, काला फ़्रेम = काली थंबनेल
     if i == n - 1:
         fade += f",fade=t=out:st={max(0.0, dur - 0.5):.3f}:d=0.5"
     fc = (f"{bgf};"
           f"[1:v]format=rgba,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
-          f"fade=t=in:st=0:d={0.15 if i == 0 else 0.3}:alpha=1[ov];"
+          f"fade=t=in:st=0:d={0.01 if i == 0 else 0.3}:alpha=1[ov];"
           f"[2:v]format=rgba,fps={FPS},setpts=PTS-STARTPTS[cap];"
           f"{logo_f}"
           f"[bg][ov]overlay=0:0:format=auto[a];"
