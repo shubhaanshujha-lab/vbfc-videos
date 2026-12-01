@@ -6,6 +6,7 @@ from .slides import (Painter, bg_slide, overlay, caption_png, split_caption, cap
 from .visuals import Visuals
 from . import usermedia
 from .styles import get_style
+from .langs import info
 
 FPS = 30
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS),
@@ -81,7 +82,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     orient = "v" if job.get("fmt", "short") == "short" else "h"
     scenes = script["scenes"]
     n = len(scenes)
-    vis = Visuals(job.get("visuals", "mix"), orient, style_key, work)
+    vis = Visuals(job.get("visuals", "mix"), orient, style_key, work, look=job.get("look") or "real")
     npoints = sum(1 for s in scenes if s["kind"] in ("point", "stat", "quote"))
     umedia = job.get("_media") or {}          # {id: {path, kind, role}}
     uassign = usermedia.assign(scenes, job, umedia) if umedia else {}
@@ -96,7 +97,8 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
         pn = 0
         for i, sc in enumerate(scenes):
             wav = os.path.join(work, f"n{i}.wav")
-            d = tts.synth(sc["narration"], lang, gender, wav)
+            vlang = "hi" if info(lang).get("translit") else lang
+            d = tts.synth(sc.get("voice_text") or sc["narration"], vlang, gender, wav)
             lead, dur = scene_pad(i, n, d)
             bg = usermedia.prepare(uassign[i], orient, work, i) if i in uassign else None
             if bg is None:

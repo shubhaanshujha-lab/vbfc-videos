@@ -3,14 +3,17 @@
 import os, random, time, urllib.parse
 from .common import env, http, log, ffmpeg
 from .styles import get_style
+from . import looks
 
 PEXELS_BASE = lambda: env("PEXELS_BASE", "https://api.pexels.com").rstrip("/")
+PIXABAY_BASE = lambda: env("PIXABAY_BASE", "https://pixabay.com").rstrip("/")
 AI_IMG_BASE = lambda: env("AI_IMG_BASE", "https://image.pollinations.ai").rstrip("/")
 
 
 class Visuals:
-    def __init__(self, mode: str, orient: str, style_key: str, work: str, seed: int = 7):
+    def __init__(self, mode: str, orient: str, style_key: str, work: str, seed: int = 7, look: str = "real"):
         self.mode, self.orient, self.work = mode, orient, work
+        self.look = looks.key(look)
         self.style = get_style(style_key)
         self.used = set()
         self.rnd = random.Random(seed)
@@ -23,12 +26,14 @@ class Visuals:
     def order(self, idx: int, kind: str) -> list:
         if self.mode == "slides" or kind == "outro":
             return []
+        if not looks.is_real(self.look):
+            return ["ai"]          # कार्टून/पिक्सर/बॉलीवुड आदि स्टॉक से नहीं मिलते — सिर्फ़ AI चित्र
         if self.mode == "stock":
             return ["stock", "ai"] if env("PEXELS_API_KEY") else ["ai"]
         if self.mode == "ai":
             return ["ai", "stock"]
         # mix: हर दृश्य में असली फ़ोटो/क्लिप चाहिए। कुंजी हो तो स्टॉक (चलता हुआ क्लिप) पहले, वरना AI तस्वीर
-        if env("PEXELS_API_KEY"):
+        if env("PEXELS_API_KEY") or env("PIXABAY_API_KEY"):
             return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
         return ["ai"]
 
@@ -60,6 +65,55 @@ class Visuals:
         return [x for x in [q, self.rnd.choice(self.style["queries"])] if x]
 
     def _stock(self, idx, scene):
+        """स्टॉक: पहले Pexels (key हो तो), फिर Pixabay।"""
+        res = None
+        if env("PEXELS_API_KEY"):
+            try:
+                res = self._pexels(idx, scene)
+            except Exception as e:
+                log(f"दृश्य {idx + 1}: Pexels विफल ({str(e)[:100]})")
+        if not res and env("PIXABAY_API_KEY"):
+            res = self._pixabay(idx, scene)
+        return res
+
+    # ---- Pixabay (मुफ़्त key, फ़ोटो + वीडियो) ----
+    def _pixabay(self, idx, scene):
+        key = env("PIXABAY_API_KEY")
+        base = PIXABAY_BASE()
+        v = self.orient == "v"
+        for q in self._queries(scene):
+            q = q[:90]
+            if env("PIXABAY_VIDEOS", "1") == "1":
+                r = http("GET", f"{base}/api/videos/", params={"key": key, "q": q, "safesearch": "true", "per_page": 20}, timeout=40)
+                if r.status_code == 200:
+                    hits = [h for h in r.json().get("hits", []) if ("pv", h["id"]) not in self.used]
+                    self.rnd.shuffle(hits)
+                    for h in hits:
+                        for size in ("medium", "large", "small"):
+                            f = (h.get("videos") or {}).get(size) or {}
+                            w, hh = f.get("width") or 0, f.get("height") or 0
+                            if f.get("url") and w and hh and ((hh >= w) if v else (w >= hh)) and max(w, hh) >= 900:
+                                out = os.path.join(self.work, f"bg{idx}.mp4")
+                                self._download(f["url"], out)
+                                self.used.add(("pv", h["id"]))
+                                return {"type": "video", "path": out}
+            r = http("GET", f"{base}/api/", params={"key": key, "q": q, "image_type": "photo", "safesearch": "true",
+                                                    "orientation": "vertical" if v else "horizontal", "min_width": 700,
+                                                    "per_page": 20}, timeout=40)
+            if r.status_code == 200:
+                hits = [h for h in r.json().get("hits", []) if ("pp", h["id"]) not in self.used]
+                self.rnd.shuffle(hits)
+                for h in hits:
+                    url = h.get("largeImageURL") or h.get("webformatURL")
+                    if url:
+                        out = os.path.join(self.work, f"bg{idx}.jpg")
+                        self._download(url, out)
+                        self.used.add(("pp", h["id"]))
+                        return {"type": "image", "path": out}
+        return None
+
+    # ---- Pexels ----
+    def _pexels(self, idx, scene):
         key = env("PEXELS_API_KEY")
         if not key:
             return None
@@ -102,10 +156,17 @@ class Visuals:
         prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
         if not prompt.strip():
             return None
-        prompt += ", documentary photography style, natural light, realistic, no text, no watermark, no logo"
+        prompt += ", " + looks.suffix(self.look)
         w, h = (768, 1344) if self.orient == "v" else (1344, 768)
-        url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
-        wait = 4.0 - (time.time() - self._last_ai)  # मुफ़्त सेवा तेज़ी से अनुरोध करने पर मना कर देती है
+        pkey = env("POLLINATIONS_API_KEY")
+        hdr = None
+        if pkey:   # मुफ़्त पंजीकरण की key: तेज़ और बिना 45-सेकंड प्रतीक्षा; key न हो तो पुराना बेनाम तरीक़ा
+            url = f"{env('POLLINATIONS_KEYED_BASE', 'https://gen.pollinations.ai').rstrip('/')}/image/{urllib.parse.quote(prompt)}"
+            hdr = {"Authorization": "Bearer " + pkey}
+            wait = 1.0 - (time.time() - self._last_ai)
+        else:
+            url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
+            wait = 4.0 - (time.time() - self._last_ai)  # मुफ़्त सेवा तेज़ी से अनुरोध करने पर मना कर देती है
         if wait > 0:
             time.sleep(wait)
         r = None
@@ -113,7 +174,7 @@ class Visuals:
             prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k}
             if model:
                 prm["model"] = model
-            r = http("GET", url, params=prm, timeout=150, tries=3)
+            r = http("GET", url, params=prm, headers=hdr, timeout=150, tries=3) if hdr else http("GET", url, params=prm, timeout=150, tries=3)
             self._last_ai = time.time()
             ct = r.headers.get("content-type", "")
             if r.status_code == 200 and ct.startswith("image/") and len(r.content) >= 5000:

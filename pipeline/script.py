@@ -4,6 +4,7 @@ from .common import env, http, log
 from .styles import get_style, OUTRO
 
 GEMINI_BASE = lambda: env("GEMINI_BASE", "https://generativelanguage.googleapis.com").rstrip("/")
+from .langs import info as _linfo
 WPS = {"hi": 2.1, "en": 2.6}  # बोले गए शब्द प्रति सेकंड (लगभग)
 
 SYSTEM = """You write scripts for short and long social-media videos for VBFC Welfare Foundation
@@ -55,7 +56,7 @@ SCHEMA = """{
 
 
 def target_words(fmt: str, target_sec: int, lang: str) -> int:
-    return int(target_sec * WPS.get(lang, 2.1))
+    return int(target_sec * _linfo(lang)["wps"])
 
 
 def build_prompt(job: dict) -> str:
@@ -68,7 +69,7 @@ def build_prompt(job: dict) -> str:
     user = (job.get("prompt") or "").strip()
     if mode == "text":
         task = (f"The user supplied the FULL TEXT/STORY below. Turn it into a video script: keep every fact and the "
-                f"order of ideas, rewrite lightly into natural spoken {('Hindi' if lang == 'hi' else 'English')}. "
+                f"order of ideas, rewrite lightly into natural spoken {_linfo(lang)['name']}. "
                 f"Do not add outside facts. Aim for about {words} words of narration in total "
                 f"(adjust within +-30% according to the text length; never pad).")
     else:
@@ -76,6 +77,12 @@ def build_prompt(job: dict) -> str:
                 f"Aim for about {words} words of narration in total.")
     kind_hint = "First scene kind=title and it must be a strong 3-second hook (see MAKE IT WATCHABLE). Then " + \
                 f"about {n_scenes} scenes (kind point/stat/quote). Do NOT add a closing 'follow us' scene; it is added automatically."
+    from .looks import is_real, LOOKS, key as _lk
+    if not is_real(job.get("look")):
+        kind_hint += (f" Every image_prompt must describe a scene suited to this visual look: {LOOKS[_lk(job.get('look'))]}. "
+                      "Describe generic characters and places only; never name any film, studio, actor or brand.")
+    if (job.get("lang") or "hi") in ("gon", "hlb", "bhx"):
+        kind_hint += " The narration is in a low-resource tribal language: keep it simple and short, prefer well-known words."
     return f"{task}\n{kind_hint}\nFormat: {'vertical short (9:16)' if fmt == 'short' else 'horizontal long video (16:9)'}, " \
            f"about {tsec} seconds.\n\nUSER INPUT:\n\"\"\"\n{user}\n\"\"\""
 
@@ -235,6 +242,7 @@ def normalize(raw: dict, job: dict) -> dict:
             "bullets": [_clean(b)[:60] for b in (sc.get("bullets") or []) if _clean(b)][:3],
             "stat": {"value": _clean(stat.get("value"))[:20], "label": _clean(stat.get("label"))[:50]} if stat.get("value") else None,
             "narration": nar,
+            "voice_text": _clean(sc.get("voice_text")) if _linfo(lang).get("translit") else "",
             "visual_query": _clean(sc.get("visual_query"))[:60],
             "image_prompt": _clean(sc.get("image_prompt"))[:300],
         })
@@ -248,7 +256,7 @@ def normalize(raw: dict, job: dict) -> dict:
             s["headline"] = " ".join(s["narration"].split()[:6])
     o = OUTRO[lang]
     scenes.append({"kind": "outro", "headline": o["headline"], "bullets": [o["sub"]], "stat": None,
-                   "narration": o["narration"], "visual_query": "", "image_prompt": ""})
+                   "narration": o["narration"], "voice_text": o.get("voice_text", ""), "visual_query": "", "image_prompt": ""})
     title = _clean(raw.get("title")) or scenes[0]["headline"]
     return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "scenes": scenes}
 
@@ -263,9 +271,13 @@ def make_script(job: dict) -> dict:
     style = get_style(job.get("style", "ngo"))
     mode = job.get("mode", "topic")
     try:
-        lang_name = "Hindi" if lang == "hi" else "English"
+        li = _linfo(lang)
+        lang_name = li["name"] + ". " + li["note"]
         system = SYSTEM.format(lang_name=lang_name, tone=style["tone"])
-        prompt = build_prompt(job) + "\n\nJSON SCHEMA:\n" + SCHEMA.replace("{lang_name}", lang_name)
+        sch = SCHEMA.replace("{lang_name}", li["name"])
+        if li.get("translit"):
+            sch = sch.replace('"narration":', '"voice_text": "the SAME narration transliterated into Devanagari so a Hindi voice can read it aloud",\n      "narration":', 1)
+        prompt = build_prompt(job) + "\n\nJSON SCHEMA:\n" + sch
         raw = _call_llm(system, prompt, job.get("ai_model") or "")
         return normalize(raw, job)
     except Exception as e:

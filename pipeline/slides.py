@@ -40,7 +40,7 @@ class Painter:
         with open(base, "w", encoding="utf-8") as f:
             f.write("<!doctype html><html><head><meta charset='utf-8'><style>" + _fontcss() +
                     "html,body{margin:0;padding:0;background:transparent}*{box-sizing:border-box}"
-                    "body{font-family:'M',sans-serif}</style><style id='dyn'></style></head><body></body></html>")
+                    "body{font-family:'M','Noto Sans Telugu','Noto Sans Oriya','Noto Sans Bengali','Noto Sans Tamil','Noto Sans Gujarati','Noto Sans Devanagari',sans-serif}</style><style id='dyn'></style></head><body></body></html>")
         self.page.goto("file://" + base)
         return self
 
@@ -91,7 +91,7 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
     W, H = dims(orient)
     v = orient == "v"
     acc = st["accent"]
-    tag = st["tag_hi"] if lang == "hi" else st["tag_en"]
+    tag = st["tag_en"] if lang == "en" else st["tag_hi"]
     k = scene.get("kind", "point")
     head = esc(scene.get("headline"))
     bullets = scene.get("bullets") or []

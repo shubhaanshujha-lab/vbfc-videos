@@ -14,12 +14,23 @@ VOICES = {
 
 
 def _voice(lang: str, gender: str):
-    g, e = VOICES.get((lang, gender), VOICES[("hi", "female")])
+    from .langs import info
+    t = info(lang)["tts"]
+    if t:
+        g, e = t[1][gender], t[2][gender]
+    else:
+        g, e = VOICES.get((lang if lang in ("hi", "en") else "hi", gender), VOICES[("hi", "female")])
     if gender == "female":
         g = env("TTS_VOICE_F_" + lang.upper(), g)
     else:
         g = env("TTS_VOICE_M_" + lang.upper(), g)
     return g, e
+
+
+def _lcode(lang: str) -> str:
+    from .langs import info
+    t = info(lang)["tts"]
+    return t[0] if t else ("en-IN" if lang == "en" else "hi-IN")
 
 
 def _chunks(text: str, limit: int = 1500) -> list:
@@ -44,7 +55,7 @@ def _google(text: str, lang: str, gender: str, out_wav: str) -> None:
     parts = []
     for i, ch in enumerate(_chunks(text)):
         body = {"input": {"text": ch},
-                "voice": {"languageCode": "hi-IN" if lang == "hi" else "en-IN", "name": voice},
+                "voice": {"languageCode": _lcode(lang), "name": voice},
                 "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000, "speakingRate": rate}}
         r = http("POST", f"{TTS_BASE()}/v1/text:synthesize", params={"key": key}, json=body, timeout=90)
         if r.status_code != 200:

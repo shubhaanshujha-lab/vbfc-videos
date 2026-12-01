@@ -92,3 +92,10 @@ OUTRO = {
     "en": {"headline": "Follow VBFC", "sub": "vbfc.org.in",
            "narration": "For more useful information, follow VBFC Welfare Foundation and share this video with your people."},
 }
+
+
+try:
+    from .langs import OUTRO as _LO
+    OUTRO.update(_LO)
+except Exception:  # pragma: no cover
+    pass
