@@ -1,7 +1,7 @@
 """पार्श्व-संगीत: शून्य से बनाया गया (कोई सैंपल/कॉपीराइट नहीं)। assets/music/ में आपका लाइसेंस वाला mp3 हो तो वही लगेगा।"""
 import glob, os, random, wave
 import numpy as np
-from .common import ffmpeg
+from .common import ffmpeg, run, duration, log
 
 SR = 32000
 NOTE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "Bb": 10, "B": 11}
@@ -99,8 +99,18 @@ def synth_loop(mood: str, out_wav: str, cycles: int = 2, seed: int = 3) -> float
 def music_for(mood: str, work: str, assets_dir: str) -> str:
     """लौटाता है: संगीत फ़ाइल का रास्ता (उपयोगकर्ता का mp3 हो तो वही)।"""
     own = sorted(glob.glob(os.path.join(assets_dir, "music", "*.mp3")) + glob.glob(os.path.join(assets_dir, "music", "*.wav")))
-    if own:
-        return random.Random(len(own)).choice(own)
+    good = []
+    for f in own:
+        try:   # ख़राब/अधूरी/नकली mp3 (जैसे वेबपेज या अधूरा अपलोड) हो तो उसे छोड़ दें, वीडियो न रुके
+            if os.path.getsize(f) > 20000 and duration(f) > 5:
+                run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-t", "3", "-i", f, "-f", "null", "-"])
+                good.append(f)
+                continue
+        except Exception:
+            pass
+        log(f"संगीत फ़ाइल ख़राब, छोड़ दी: {os.path.basename(f)}")
+    if good:
+        return random.Random(len(good)).choice(good)
     out = os.path.join(work, f"music_{mood}.wav")
     if not os.path.exists(out):
         synth_loop(mood, out)
