@@ -154,7 +154,7 @@ class Visuals:
     # ---- AI तस्वीर ----
     def _ai(self, idx, scene):
         prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
-        if not prompt.strip():
+        if not prompt.strip() or getattr(self, "_ai_dead", False):
             return None
         prompt += ", " + looks.suffix(self.look)
         w, h = (768, 1344) if self.orient == "v" else (1344, 768)
@@ -179,6 +179,15 @@ class Visuals:
             ct = r.headers.get("content-type", "")
             if r.status_code == 200 and ct.startswith("image/") and len(r.content) >= 5000:
                 break
+            if r.status_code in (401, 402, 403) and hdr:     # key में क्रेडिट/अनुमति नहीं: बेनाम तरीक़े से देखें
+                log(f"Pollinations key से HTTP {r.status_code} — बिना key आज़मा रहा हूँ")
+                hdr = None
+                url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
+                continue
+            if r.status_code in (401, 402, 403):             # सेवा भुगतान/अनुमति माँग रही है: बाक़ी दृश्यों में समय न गँवाएँ
+                self._ai_dead = True
+                log(f"AI चित्र बंद: Pollinations ने HTTP {r.status_code} दिया (भुगतान/अनुमति) — बाक़ी दृश्य स्टॉक/स्लाइड से बनेंगे")
+                raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")
             time.sleep(5)
         else:
             raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")

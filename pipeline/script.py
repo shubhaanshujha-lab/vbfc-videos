@@ -68,9 +68,12 @@ def build_prompt(job: dict) -> str:
     mode = job.get("mode", "topic")
     user = (job.get("prompt") or "").strip()
     if mode == "text":
+        user = strip_notes(user) or user
         task = (f"The user supplied the FULL TEXT/STORY below. Turn it into a video script: keep every fact and the "
                 f"order of ideas, rewrite lightly into natural spoken {_linfo(lang)['name']}. "
-                f"Do not add outside facts. Aim for about {words} words of narration in total "
+                f"The text may still contain production notes (scene headings, 'voice over:' labels, music/visual/effect directions, "
+                f"explanations of why a part was written, instructions to the editor). NEVER speak or show those; narrate only the "
+                f"words meant to be spoken to the audience. Do not add outside facts. Aim for about {words} words of narration in total "
                 f"(adjust within +-30% according to the text length; never pad).")
     else:
         task = (f"The user gave only a TOPIC/brief. Write an engaging, accurate script about it. "
@@ -127,34 +130,42 @@ def _call_claude(system: str, prompt: str, model_pref: str = "") -> dict:
     models = [m for m in [model_pref, env("ANTHROPIC_MODEL"), "claude-sonnet-5-5", "claude-haiku-5-5"] if m]
     err = None
     allerr = []
+    r = None
     for model in dict.fromkeys(models):
-        body = {"model": model, "max_tokens": 8000,
-                "system": system + "\nReturn ONLY the JSON object, nothing before or after it.",
-                "messages": [{"role": "user", "content": prompt}]}
-        r = http("POST", base + "/v1/messages", headers={"x-api-key": key, "anthropic-version": "2023-06-01",
-                                                          "content-type": "application/json"}, json=body, timeout=240)
-        if r.status_code != 200:
+        extra = ""
+        for attempt in (1, 2):
+            body = {"model": model, "max_tokens": 16000,
+                    "system": system + "\nReturn ONLY the JSON object, nothing before or after it. Start your reply with { and end with }.",
+                    "messages": [{"role": "user", "content": prompt + extra}]}
+            r = http("POST", base + "/v1/messages", headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                                                              "content-type": "application/json"}, json=body, timeout=300)
+            if r.status_code != 200:
+                try:
+                    emsg = r.json().get("error", {}).get("message") or r.text
+                except Exception:
+                    emsg = r.text
+                err = f"{model}: HTTP {r.status_code} — {str(emsg)[:260]}"
+                log("Claude त्रुटि — " + err)
+                allerr.append(err)
+                break
             try:
-                emsg = r.json().get("error", {}).get("message") or r.text
+                jr = r.json()
+                txt = "".join(b.get("text", "") for b in jr.get("content", []) if b.get("type") == "text")
             except Exception:
-                emsg = r.text
-            err = f"{model}: HTTP {r.status_code} — {str(emsg)[:260]}"
-            log("Claude त्रुटि — " + err)
-            allerr.append(err)
-            if r.status_code in (401, 402, 403):
-                break  # key/क्रेडिट की दिक़्क़त: दूसरा मॉडल बेकार
-            continue
-        try:
-            txt = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
-        except Exception:
-            err = f"{model}: खाली उत्तर"
-            continue
-        txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
-        a, b = txt.find("{"), txt.rfind("}")
-        try:
-            return json.loads(txt[a:b + 1])
-        except Exception as e:
-            err = f"{model}: JSON ग़लत ({e})"
+                err = f"{model}: खाली उत्तर"
+                continue
+            txt = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.M).strip()
+            a, b = txt.find("{"), txt.rfind("}")
+            try:
+                if a < 0 or b < a:
+                    raise ValueError(f"उत्तर में JSON नहीं (stop={jr.get('stop_reason')}, शुरू: {txt[:120]!r})")
+                return json.loads(txt[a:b + 1])
+            except Exception as e:
+                err = f"{model}: JSON ग़लत ({e})"
+                log("Claude — " + err + (" — दोबारा कोशिश" if attempt == 1 else ""))
+                extra = "\n\nIMPORTANT: your previous reply was not a valid JSON object. Reply with exactly one JSON object only."
+        if r is not None and r.status_code in (401, 402, 403):
+            break  # key/क्रेडिट की दिक़्क़त: दूसरा मॉडल बेकार
     raise RuntimeError("Claude से स्क्रिप्ट नहीं बनी — " + (" ; ".join(allerr) or str(err)))
 
 
@@ -164,12 +175,18 @@ def _call_groq(system: str, prompt: str) -> dict:
     if not key:
         raise RuntimeError("GROQ_API_KEY नहीं है")
     base = (env("AI_BASE_URL") or env("GROQ_BASE", "https://api.groq.com/openai/v1")).rstrip("/")
-    model = env("AI_MODEL") or env("GROQ_MODEL", "llama-3.3-70b-versatile")
-    body = {"model": model, "temperature": 0.7, "max_tokens": 8000, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
-    r = http("POST", base + "/chat/completions", headers={"Authorization": "Bearer " + key}, json=body, timeout=180)
+    r = None
+    for model in dict.fromkeys([m for m in (env("AI_MODEL"), env("GROQ_MODEL"), "llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant") if m]):
+        body = {"model": model, "temperature": 0.7, "max_tokens": 8000, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
+        r = http("POST", base + "/chat/completions", headers={"Authorization": "Bearer " + key}, json=body, timeout=180)
+        if r.status_code == 200:
+            break
+        log(f"Groq {model}: HTTP {r.status_code} — अगला मॉडल")
+        if r.status_code in (401, 402, 403, 429):
+            break
     if r.status_code != 200:
-        raise RuntimeError(f"Groq {model}: HTTP {r.status_code} {r.text[:200]}")
+        raise RuntimeError(f"Groq: HTTP {r.status_code} {r.text[:200]}")
     try:
         txt = r.json()["choices"][0]["message"]["content"]
     except Exception:
@@ -203,6 +220,43 @@ def _clean(s) -> str:
     s = re.sub(r"[#*_`~]+", "", str(s or ""))
     s = re.sub(r"[\U0001F300-\U0001FAFF☀-➿]", "", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+_NOTE_LINE = re.compile(
+    r"^\s*(?:[#>*\-–—•\d.)\s]*)(?:"
+    r"(?:वॉयस\s*ओवर|वाॅयस\s*ओवर|वॉइस\s*ओवर|voice\s*-?\s*over|VO|narrator|नैरेटर|सूत्रधार)(?:\s*स्क्रिप्ट)?(?:\s*शीर्षक)?\s*[:：]?\s*$|"
+    r"(?:सीन|दृश्य|scene|shot|शॉट|पार्ट|भाग)\s*[\d०-९]+\b[^\n]{0,60}?[:：–—-]?\s*(?:वॉयस\s*ओवर|voice\s*over|VO)?\s*[:：]?\s*$|"
+    r"(?:नोट|टिप्पणी|निर्देश|इंस्ट्रक्शन|instruction|note|visual|विज़ुअल|विजुअल|वीडियो\s*इफ़ेक्ट|इफेक्ट|म्यूज़िक|म्यूजिक|music|बैकग्राउंड|background|"
+    r"टेक्स्ट\s*ऑन\s*स्क्रीन|on-?screen|कैमरा|camera|sfx|साउंड|sound|थंबनेल|thumbnail|हैशटैग|hashtag|कैप्शन|caption)\b[^\n]*[:：][^\n]*$"
+    r")", re.I)
+_LABEL_PREFIX = re.compile(
+    r"^\s*(?:[#>*\-–—•]+\s*)?(?:(?:सीन|दृश्य|scene|shot|शॉट)\s*[\d०-९]+[^:：\n]{0,70}?)?"
+    r"(?:वॉयस\s*ओवर|वॉइस\s*ओवर|voice\s*-?\s*over|VO|narrator|नैरेटर)\s*[:：]\s*", re.I)
+_WHY = re.compile(r"(?:रखी\s+गई\s+है|रखा\s+गया\s+है|बनाई\s+गई\s+है|ताकि\s+दर्शक|इस\s+(?:सीन|दृश्य|हिस्से)\s+में\s+(?:हम|दिखा)|"
+                  r"दर्शक\s+पहले\s+कुछ\s+सेकंड|this\s+(?:scene|intro)\s+is)", re.I)
+
+
+def strip_notes(text: str) -> str:
+    """उपयोगकर्ता की स्क्रिप्ट से निर्माण-निर्देश हटाना (सीन/वॉयस-ओवर के लेबल, [ ] ( ) के नोट, 'यह इसलिए रखा गया' जैसी व्याख्याएँ)।
+    सिर्फ़ वही बचता है जो आवाज़ को बोलना है। 'वॉयस ओवर:' के बाद का पाठ रखा जाता है।"""
+    t = re.sub(r"\[[^\]]{0,300}\]|【[^】]{0,300}】", " ", text)                       # [विज़ुअल: ...]
+    t = re.sub(r"\((?:[^()]{0,300}(?:विज़ुअल|विजुअल|इफ़ेक्ट|इफेक्ट|म्यूज़िक|म्यूजिक|music|visual|sfx|कैमरा|camera|दृश्य|सीन|scene|नोट|note)[^()]{0,300})\)", " ", t, flags=re.I)
+    out = []
+    for line in t.splitlines():
+        ln = line.strip()
+        if not ln or re.fullmatch(r"[-=_*~ ]{3,}", ln):
+            continue
+        if _NOTE_LINE.match(ln) or re.match(r"^\W*(?:वॉयस|वॉइस|voice)\s*-?\s*(?:ओवर|over)\s*स्क्रिप्ट", ln, re.I):
+            continue
+        ln = _LABEL_PREFIX.sub("", ln).strip()
+        if not ln:
+            continue
+        sents = re.split(r"(?<=[।.!?])\s+", ln)
+        sents = [x for x in sents if not _WHY.search(x)]
+        ln = " ".join(sents).strip()
+        if ln:
+            out.append(ln)
+    return "\n".join(out)
 
 
 def split_text(text: str, lang: str, words_per_scene: int = 32) -> list:
@@ -283,6 +337,7 @@ def make_script(job: dict) -> dict:
     except Exception as e:
         if mode == "text" and (job.get("prompt") or "").strip():
             log(f"AI के बिना टेक्स्ट सीधे बाँट रहा हूँ ({e})")
-            first = (job.get("prompt").strip().split("।")[0] or "")[:80]
-            return normalize({"title": first, "caption": first, "scenes": split_text(job["prompt"], lang)}, job)
+            clean = strip_notes(job["prompt"]) or job["prompt"]
+            first = (clean.strip().split("।")[0] or "")[:80]
+            return normalize({"title": first, "caption": first, "scenes": split_text(clean, lang)}, job)
         raise
