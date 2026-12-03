@@ -17,6 +17,7 @@ class Visuals:
         self.style = get_style(style_key)
         self.used = set()
         self.rnd = random.Random(seed)
+        self.seed_off = 0 if seed == 7 else seed
         self.W, self.H = (1080, 1920) if orient == "v" else (1920, 1080)
         self.ai_fail = 0      # लगातार विफलताएँ (सफलता पर शून्य)
         self.pool = []        # अब तक मिली पृष्ठभूमियाँ: कुछ न मिले तो इन्हीं को दोबारा (नए ज़ूम के साथ) बरतना
@@ -171,7 +172,7 @@ class Visuals:
             time.sleep(wait)
         r = None
         for k, model in enumerate(("flux", "")):
-            prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k}
+            prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k + self.seed_off}
             if model:
                 prm["model"] = model
             r = http("GET", url, params=prm, headers=hdr, timeout=150, tries=3) if hdr else http("GET", url, params=prm, timeout=150, tries=3)

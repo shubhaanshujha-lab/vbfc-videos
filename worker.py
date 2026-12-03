@@ -4,6 +4,7 @@ import json, os, shutil, sys, tempfile, time, traceback
 import requests
 from pipeline.common import env, log
 from pipeline import script as S, render
+from pipeline.visuals import Visuals
 
 PANEL = env("PANEL_URL").rstrip("/")
 KEY = env("WORKER_KEY")
@@ -61,14 +62,58 @@ def fetch_media(job: dict, work: str) -> dict:
     return got
 
 
+def make_previews(job: dict, script: dict, only=None) -> None:
+    """जाँच-पन्ने के लिए हर दृश्य की पृष्ठभूमि पहले ही चुनकर पैनल में रख देता है, ताकि आप देखकर बदल सकें।
+    only=None: जिनकी पूर्वावलोकन-तस्वीर नहीं है उन सबकी; वरना सिर्फ़ वही दृश्य-क्रमांक (दोबारा बनवाने पर)।"""
+    work = tempfile.mkdtemp(prefix=f"pv{job['id']}_")
+    try:
+        orient = "v" if job.get("fmt", "short") == "short" else "h"
+        seed = 7 if only is None else int(time.time()) % 100000 + 11
+        vis = Visuals(job.get("visuals", "mix"), orient, job.get("style", "ngo"), work, seed=seed, look=job.get("look") or "real")
+        done = 0
+        for i, sc in enumerate(script["scenes"]):
+            if sc.get("kind") == "outro" or sc.get("media_id") or sc.get("noimg"):
+                continue
+            if only is not None and i not in only:
+                continue
+            if only is None and sc.get("pv_id"):
+                continue
+            try:
+                bg = vis.get(i, sc)
+                if bg["type"] == "none" or not os.path.exists(bg["path"]):
+                    continue
+                mime = "video/mp4" if bg["type"] == "video" else "image/jpeg"
+                with open(bg["path"], "rb") as f:
+                    r = api("preview", data={"id": job["id"], "idx": i, "old": int(sc.get("pv_id") or 0)},
+                            files={"img": (os.path.basename(bg["path"]), f, mime)})
+                sc["pv_id"] = int(r["pid"])
+                sc["pv_kind"] = bg["type"]
+                done += 1
+            except Exception as e:
+                log(f"दृश्य {i + 1}: पूर्वावलोकन नहीं बना ({str(e)[:120]})")
+        log(f"पूर्वावलोकन तस्वीरें तैयार: {done}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    script.pop("_regen", None)
+
+
 def process(job: dict) -> None:
     jid = job["id"]
     log(f"== काम #{jid}: {job.get('style')} / {job.get('fmt')} / {job.get('mode')} ==")
     script = json.loads(job["script"]) if job.get("script") else None
+    if script is not None and script.get("_regen") is not None:      # जाँच-पन्ने से "तस्वीरें दोबारा बनाएँ"
+        make_previews(job, script, set(int(x) for x in script["_regen"]))
+        api("script", data={"id": jid, "script": json.dumps(script, ensure_ascii=False)})
+        log("नई तस्वीरें पैनल में जाँच के लिए भेज दीं")
+        return
     if script is None:
         script = S.make_script(job)
         log(f"स्क्रिप्ट बनी: {len(script['scenes'])} दृश्य")
         if job.get("review"):
+            try:
+                make_previews(job, script)
+            except Exception as e:
+                log(f"पूर्वावलोकन छोड़ दिए ({str(e)[:120]})")
             api("script", data={"id": jid, "script": json.dumps(script, ensure_ascii=False)})
             log("स्क्रिप्ट पैनल में जाँच के लिए भेज दी")
             return

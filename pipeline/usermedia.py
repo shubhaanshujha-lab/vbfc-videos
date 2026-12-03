@@ -10,8 +10,8 @@ def assign(scenes: list, job: dict, media: dict) -> dict:
     """दृश्य-क्रमांक -> मीडिया। पहले जाँच-पेज पर चुनी हुई, फिर बाक़ी चुनी हुई तस्वीरें बराबर दूरी पर।"""
     out, used = {}, set()
     for i, sc in enumerate(scenes):
-        mid = sc.get("media_id")
-        if mid and int(mid) in media and sc.get("kind") != "outro":
+        mid = sc.get("media_id") or sc.get("pv_id")      # आपकी चुनी हुई, वरना जाँच-पन्ने की पूर्वावलोकन तस्वीर
+        if mid and int(mid) in media and sc.get("kind") != "outro" and not sc.get("noimg"):
             out[i] = media[int(mid)]
             used.add(int(mid))
     pool = [media[i] for i in (job.get("media_ids") or []) if i in media and i not in used and media[i].get("role", "scene") == "scene"]

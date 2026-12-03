@@ -2,7 +2,7 @@
 import os, concurrent.futures as cf
 from .common import env, log, ffmpeg, duration, atomic_mp4
 from . import tts, music
-from .slides import (Painter, bg_slide, overlay, caption_png, split_caption, caption_box, caption_y, dims, ASSETS)
+from .slides import (Painter, bg_slide, overlay, caption_png, split_caption, caption_box, caption_y, dims, ASSETS, thumbnail)
 from .visuals import Visuals
 from . import usermedia
 from .styles import get_style
@@ -18,8 +18,14 @@ def scene_pad(i: int, n: int, d: float) -> float:
     return lead, d + lead + tail
 
 
-def render_scene(i, n, orient, bg, ov_png, caps, dur, out, logo=None):
-    """caps: [(png, secs), ...]"""
+def _ease(S: float, D: float) -> str:
+    """0 -> 1 (धीमे अंत वाला): ffmpeg एक्सप्रेशन"""
+    return f"(1-pow(1-min(max((t-{S:.3f})/{D:.3f},0),1),3))"
+
+
+def render_scene(i, n, orient, bg, ov_png, caps, dur, out, logo=None, acc="F2B544", wipe=False):
+    """ov_png: एक पुराना PNG (str) या परतों वाला dict {'base','head','items':[..],'lower'}।
+    परतों वाले में शीर्षक नीचे से चढ़कर, बिंदु बाईं ओर से बारी-बारी आते हैं; पहले दृश्य के पहले फ़्रेम में सब पूरा दिखता है (कवर अच्छा बने)।"""
     W, H = dims(orient)
     N = max(1, round(dur * FPS))
     lst = out + ".caps.txt"
@@ -43,27 +49,62 @@ def render_scene(i, n, orient, bg, ov_png, caps, dur, out, logo=None):
         bw, bh = int(W * 1.4), int(H * 1.4)
         bgf = (f"[0:v]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},setsar=1,"
                f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={N}:s={W}x{H}:fps={FPS}[bg]")
-    inputs += ["-framerate", str(FPS), "-i", ov_png, "-f", "concat", "-safe", "0", "-i", lst]
+
+    # ---- परतें: (png, fade-in शुरू, अवधि, x-एक्सप्रेशन, y-एक्सप्रेशन, fade-out कब)
+    first = i == 0
+    layers = []
+    if isinstance(ov_png, dict):
+        v = orient == "v"
+        layers.append((ov_png["base"], 0.0, 0.01 if first else 0.35, "0", "0", None))
+        if first:
+            layers.append((ov_png["head"], 0.0, 0.01, "0", "0", None))
+        else:
+            layers.append((ov_png["head"], 0.18, 0.5, "0", f"{70 if v else 50}*(1-{_ease(0.18, 0.5)})", None))
+        for k, png in enumerate(ov_png.get("items") or []):
+            S = (0.6 if first else 0.7) + 0.45 * k
+            layers.append((png, S, 0.45, f"-{120 if v else 160}*(1-{_ease(S, 0.45)})", "0", None))
+        if ov_png.get("lower"):
+            layers.append((ov_png["lower"], 0.8, 0.45, f"-{W}*0.5*(1-{_ease(0.8, 0.45)})", "0", min(dur - 0.4, 3.2)))
+    else:
+        layers.append((ov_png, 0.0, 0.01 if first else 0.3, "0", "0", None))
+    for png, *_ in layers:
+        inputs += ["-framerate", str(FPS), "-i", png]
+    nL = len(layers)
+    inputs += ["-f", "concat", "-safe", "0", "-i", lst]
+    cap_idx = 1 + nL
     cy = caption_y(orient)
-    logo_f, logo_chain = "", ""
+    logo_idx = cap_idx + 1
     if logo:
         inputs += ["-i", logo]
         lw = 190 if orient == "v" else 170
         lx, ly = (W - lw - 48, 150) if orient == "v" else (W - lw - 60, 130)
-        logo_f = (f"[3:v]format=rgba,scale={lw}:-1,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS[lg];")
-        logo_chain = f"[a2][lg]overlay={lx}:{ly}:format=auto"
+
+    fcp = [bgf]
+    cur = "bg"
+    for k, (png, S, D, xe, ye, fo) in enumerate(layers):
+        fade_in = "null" if (first and S == 0.0 and D <= 0.011) else f"fade=t=in:st={S:.3f}:d={D:.3f}:alpha=1"   # पहला फ़्रेम पूरा दिखे
+        fade_out = f",fade=t=out:st={fo:.3f}:d=0.35:alpha=1" if fo else ""
+        fcp.append(f"[{1 + k}:v]format=rgba,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,{fade_in}{fade_out}[L{k}]")
+        fcp.append(f"[{cur}][L{k}]overlay=x='{xe}':y='{ye}':eval=frame:format=auto[c{k}]")
+        cur = f"c{k}"
+    fcp.append(f"[{cap_idx}:v]format=rgba,fps={FPS},setpts=PTS-STARTPTS[cap]")
+    fcp.append(f"[{cur}][cap]overlay=0:{cy}:format=auto[cc]")
+    cur = "cc"
+    if logo:
+        fcp.append(f"[{logo_idx}:v]format=rgba,scale={lw}:-1,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS[lg]")
+        fcp.append(f"[{cur}][lg]overlay={lx}:{ly}:format=auto[cl]")
+        cur = "cl"
+    if wipe and not first:  # (वैकल्पिक, VBFC_TRANSITION=wipe) दृश्य बदलने पर रंगीन "स्वाइप" (सफ़ेद पट्टी + ब्रांड-रंग), बीच-बीच में सिर्फ़ ~0.4 सेकंड
+        fcp.append(f"color=c=white:s={W}x{H}:r={FPS}:d=0.6,format=rgba[w1]")
+        fcp.append(f"color=c=0x{acc.lstrip('#')}:s={W}x{H}:r={FPS}:d=0.6,format=rgba[w2]")
+        fcp.append(f"[{cur}][w1]overlay=x='W*pow(min(max(t-0.05,0)/0.38,1),2)':y=0:eval=frame:enable='lt(t,0.46)':eof_action=pass[sw1]")
+        fcp.append(f"[sw1][w2]overlay=x='W*pow(min(t/0.38,1),2)':y=0:eval=frame:enable='lt(t,0.42)':eof_action=pass[sw2]")
+        cur = "sw2"
     fade = ""
-    # पहले दृश्य में काले से फ़ेड-इन नहीं: Instagram/Facebook पहला फ़्रेम कवर बनाते हैं, काला फ़्रेम = काली थंबनेल
     if i == n - 1:
         fade += f",fade=t=out:st={max(0.0, dur - 0.5):.3f}:d=0.5"
-    fc = (f"{bgf};"
-          f"[1:v]format=rgba,loop=loop=-1:size=1,fps={FPS},trim=duration={dur:.3f},setpts=PTS-STARTPTS,"
-          f"fade=t=in:st=0:d={0.01 if i == 0 else 0.3}:alpha=1[ov];"
-          f"[2:v]format=rgba,fps={FPS},setpts=PTS-STARTPTS[cap];"
-          f"{logo_f}"
-          f"[bg][ov]overlay=0:0:format=auto[a];"
-          + (f"[a][cap]overlay=0:{cy}:format=auto[a2];{logo_chain}" if logo else f"[a][cap]overlay=0:{cy}:format=auto")
-          + f",trim=duration={dur:.3f},setpts=PTS-STARTPTS{fade},format=yuv420p[v]")
+    fcp.append(f"[{cur}]trim=duration={dur:.3f},setpts=PTS-STARTPTS{fade},format=yuv420p[v]")
+    fc = ";".join(fcp)
 
     def build(tmp):
         ffmpeg(*inputs, "-filter_complex", fc, "-map", "[v]", *ENC, "-t", f"{dur:.3f}", tmp)
@@ -91,6 +132,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
         log(f"आपकी मीडिया {len(uassign)} दृश्यों में लगेगी")
     plan = []
     narr_parts = []
+    base_cache = {}
 
     with Painter(work) as P:
         pn = 0
@@ -101,7 +143,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
             lead, dur = scene_pad(i, n, d)
             bg = usermedia.prepare(uassign[i], orient, work, i) if i in uassign else None
             if bg is None:
-                bg = vis.get(i, sc)
+                bg = {"type": "none"} if sc.get("noimg") else vis.get(i, sc)
             if bg["type"] == "none":
                 bgp = os.path.join(work, f"bg{i}.jpg")
                 bg_slide(P, style_key, orient, i, bgp)
@@ -112,7 +154,27 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
             if sc["kind"] in ("point", "stat", "quote"):
                 pn += 1
             ov = os.path.join(work, f"ov{i}.png")
-            overlay(P, sc, style_key, orient, pn, npoints, lang, photo, ov)
+            try:   # परतें: आधार (सब दृश्यों में एक-सा, एक बार बनता है), शीर्षक, बिंदु, (पहले दृश्य में) लोअर-थर्ड
+                key = ("base", photo)
+                if key not in base_cache:
+                    bp = os.path.join(work, f"base_{int(photo)}.png")
+                    overlay(P, sc, style_key, orient, pn, npoints, lang, photo, bp, only="base")
+                    base_cache[key] = bp
+                hp = ov + ".head.png"
+                overlay(P, sc, style_key, orient, pn, npoints, lang, photo, hp, only="head")
+                items = []
+                for k in range(min(3, len(sc.get("bullets") or [])) if sc["kind"] in ("point", "stat", "quote") else 0):
+                    ip = f"{ov}.li{k}.png"
+                    overlay(P, sc, style_key, orient, pn, npoints, lang, photo, ip, only=f"li{k}")
+                    items.append(ip)
+                lw_ = None
+                if sc["kind"] == "title":
+                    lw_ = ov + ".lt.png"
+                    overlay(P, sc, style_key, orient, pn, npoints, lang, photo, lw_, only="lower")
+                ov = {"base": base_cache[key], "head": hp, "items": items, "lower": lw_}
+            except Exception as e:
+                log(f"दृश्य {i + 1}: परतें नहीं बनीं ({str(e)[:100]}) — सादा ओवरले")
+                overlay(P, sc, style_key, orient, pn, npoints, lang, photo, ov)
             maxc = 44 if orient == "v" else 64
             chunks = split_caption(sc["narration"], maxc)
             tot = sum(len(c) for c in chunks) or 1
@@ -129,7 +191,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     files = [os.path.join(work, f"scene{p['i']}.mp4") for p in plan]
     workers = int(env("RENDER_WORKERS", "2"))
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(render_scene, p["i"], n, orient, p["bg"], p["ov"], p["caps"], p["dur"], files[k], logo_path)
+        futs = [ex.submit(render_scene, p["i"], n, orient, p["bg"], p["ov"], p["caps"], p["dur"], files[k], logo_path, st["accent"], env("VBFC_TRANSITION", "cut") == "wipe")
                 for k, p in enumerate(plan)]
         for k, f in enumerate(futs):
             f.result()
@@ -170,5 +232,15 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
 
     atomic_mp4(final, mix)
     thumb = os.path.join(out_dir, f"thumb_{job['id']}.jpg")
-    ffmpeg("-ss", "1.2", "-i", final, "-frames:v", "1", "-q:v", "3", thumb)
+    try:   # क्लिक खींचने वाला अलग थंबनेल/कवर: पहले दृश्य की पृष्ठभूमि + बड़ा साफ़ शीर्षक
+        b0 = plan[0]["bg"]
+        src = b0["path"]
+        if b0["type"] == "video":
+            src = os.path.join(work, "thumb_src.jpg")
+            ffmpeg("-ss", "1", "-i", b0["path"], "-frames:v", "1", "-q:v", "2", src)
+        with Painter(work) as P2:
+            thumbnail(P2, src, scenes[0], style_key, orient, lang, thumb, title=(script.get("thumb_text") or ""))
+    except Exception as e:
+        log(f"थंबनेल बनाना विफल ({str(e)[:100]}) — वीडियो से फ़्रेम ले रहा हूँ")
+        ffmpeg("-ss", "1.2", "-i", final, "-frames:v", "1", "-q:v", "3", thumb)
     return {"video": final, "thumb": thumb, "duration": duration(final), "orient": orient}

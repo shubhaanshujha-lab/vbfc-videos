@@ -40,6 +40,7 @@ STYLE: {tone}
 
 SCHEMA = """{
   "title": "catchy video title, max 80 chars, {lang_name}",
+  "thumb_text": "THUMBNAIL text: 3-5 words only, bold curiosity or benefit phrase (not a full sentence), {lang_name}",
   "caption": "social caption: 2-4 short lines + a call to action, {lang_name}, no hashtags",
   "scenes": [
     {
@@ -312,7 +313,10 @@ def normalize(raw: dict, job: dict) -> dict:
     scenes.append({"kind": "outro", "headline": o["headline"], "bullets": [o["sub"]], "stat": None,
                    "narration": o["narration"], "voice_text": o.get("voice_text", ""), "visual_query": "", "image_prompt": ""})
     title = _clean(raw.get("title")) or scenes[0]["headline"]
-    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "scenes": scenes}
+    tt = _clean(raw.get("thumb_text"))
+    if len(tt.split()) > 6:
+        tt = ""
+    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "thumb_text": tt, "scenes": scenes}
 
 
 def _clean_caption(c) -> str:

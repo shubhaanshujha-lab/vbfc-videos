@@ -93,9 +93,53 @@ def bg_slide(p: Painter, style_key: str, orient: str, idx: int, out: str):
     p.shot(body, css, W, H, out, transparent=False, jpg=True)
 
 
+# ---------------------------------------------------------------- आइकन (सरल, अपने ही SVG — कोई बाहरी फ़ाइल नहीं)
+_ICONS = {
+    "bulb": "<path d='M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3zM9.5 19h5M10 22h4' />",
+    "rupee": "<path d='M7 5h10M7 9h10M7 5c5 0 7 2 7 4s-2 4-7 4l7 7' />",
+    "clock": "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3.5 2' />",
+    "warn": "<path d='M12 3 2.5 20h19L12 3zM12 10v5M12 17.5v.5' />",
+    "check": "<circle cx='12' cy='12' r='9'/><path d='m7.5 12.5 3 3 6-7' />",
+    "people": "<circle cx='9' cy='8' r='3'/><circle cx='17' cy='9' r='2.4'/><path d='M3 20c0-3.6 2.7-6 6-6s6 2.4 6 6M15.5 14.3c3 .1 5.5 2 5.5 5.2' />",
+    "book": "<path d='M4 5c3-1 5-1 8 1 3-2 5-2 8-1v13c-3-1-5-1-8 1-3-2-5-2-8-1V5zM12 6v13' />",
+    "heart": "<path d='M12 20S4 15 4 9.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15 12 20 12 20zM12 10v5M9.5 12.5h5' />",
+    "leaf": "<path d='M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19c2-5 5-8 9-10' />",
+    "doc": "<path d='M6 3h8l4 4v14H6V3zM14 3v4h4M9 12h6M9 16h6' />",
+    "phone": "<rect x='7' y='2.5' width='10' height='19' rx='2.5'/><path d='M11 18.5h2' />",
+    "chart": "<path d='M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6' />",
+}
+_ICON_KEYS = [
+    ("rupee", "रुपये|रुपया|पैसा|पैसे|₹|रकम|ख़र्च|खर्च|कमाई|बचत|लोन|ऋण|बैंक|पेंशन|छात्रवृत्ति|वेतन|मज़दूरी|money|rupee|price|cost|salary|loan"),
+    ("clock", "समय|तारीख़|तारीख|आख़िरी|आखिरी|दिन|महीने|साल|deadline|date|days|hour|घंटे|जल्द"),
+    ("warn", "सावधान|ख़तरा|खतरा|ठगी|धोखा|नुक़सान|नुकसान|ग़लत|गलत|चेतावनी|अपराध|फ़र्ज़ी|फर्जी|scam|fraud|warning|risk|नशा"),
+    ("heart", "स्वास्थ्य|सेहत|अस्पताल|बीमारी|इलाज|दवा|टीका|पोषण|health|hospital"),
+    ("book", "पढ़ाई|शिक्षा|स्कूल|कॉलेज|परीक्षा|किताब|छात्र|विद्यार्थी|education|school|exam|study|skill|कौशल"),
+    ("leaf", "खेती|किसान|फ़सल|फसल|पेड़|पर्यावरण|जल|पानी|जंगल|farm|crop|water|forest"),
+    ("people", "लोग|परिवार|समाज|गाँव|गांव|युवा|महिला|बच्चे|समुदाय|people|family|village|youth|women"),
+    ("doc", "दस्तावेज़|दस्तावेज|आवेदन|फ़ॉर्म|फॉर्म|कार्ड|प्रमाण|पंजीकरण|योजना|apply|form|document|card|scheme|नियम|क़ानून|कानून"),
+    ("phone", "ऐप|मोबाइल|फ़ोन|फोन|ऑनलाइन|इंटरनेट|वेबसाइट|app|mobile|online|digital|डिजिटल"),
+    ("check", "फ़ायदा|फायदा|लाभ|सही|तरीक़ा|तरीका|कदम|उपाय|steps|benefit|tip|सुझाव"),
+]
+
+
+def pick_icon(scene: dict) -> str:
+    txt = " ".join([str(scene.get("headline") or ""), str(scene.get("narration") or "")])[:400]
+    for name, pat in _ICON_KEYS:
+        if re.search(pat, txt, re.I):
+            return name
+    return "chart" if scene.get("kind") == "stat" else "bulb"
+
+
+def icon_svg(name: str, px: int, color: str) -> str:
+    return (f"<svg width='{px}' height='{px}' viewBox='0 0 24 24' fill='none' stroke='{color}' stroke-width='1.9' "
+            f"stroke-linecap='round' stroke-linejoin='round'>{_ICONS.get(name, _ICONS['bulb'])}</svg>")
+
+
 # ---------------------------------------------------------------- मुख्य ओवरले
 def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, total_points: int,
-            lang: str, photo: bool, out: str):
+            lang: str, photo: bool, out: str, only: str = None):
+    """only=None: पूरा एक चित्र (पुराना तरीक़ा)। only='base'|'head'|'li0'|'li1'|'li2'|'lower': एनिमेशन के लिए अलग-अलग परतें
+    (सबका लेआउट एक-सा रहता है, बस बाक़ी हिस्से अदृश्य)।"""
     st = get_style(style_key)
     W, H = dims(orient)
     v = orient == "v"
@@ -126,6 +170,14 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
     .bar{{width:190px;height:12px;border-radius:8px;background:{acc};margin:26px 0 8px}}
     .badge{{display:inline-flex;align-items:center;justify-content:center;min-width:{110 if v else 96}px;height:{110 if v else 96}px;
         border-radius:{30 if v else 26}px;background:{acc};color:#1a1a1a;font-weight:800;font-size:{64 if v else 56}px;margin-bottom:24px;padding:0 18px}}
+    .row0{{display:flex;align-items:flex-start;gap:18px}}
+    .ico{{width:{110 if v else 96}px;height:{110 if v else 96}px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;
+        box-shadow:0 6px 22px rgba(0,0,0,.3)}}
+    .lt{{position:absolute;left:0;top:{1150 if v else 600}px;display:flex;align-items:stretch;filter:drop-shadow(0 8px 20px rgba(0,0,0,.4))}}
+    .lt i{{display:block;width:16px;background:{acc}}}
+    .lt div{{background:rgba(255,255,255,.96);color:{BLUE};padding:14px 40px 14px 28px;border-radius:0 18px 18px 0}}
+    .lt b{{display:block;font-size:{42 if v else 40}px;font-weight:800;line-height:1.2}}
+    .lt span{{display:block;font-size:{30 if v else 28}px;font-weight:600;color:#38505f}}
     .of{{font-size:{30 if v else 28}px;font-weight:600;margin-left:14px;opacity:.9}}
     ul{{list-style:none;margin:30px 0 0;padding:0}}
     li{{font-size:{54 if v else 58}px;font-weight:600;line-height:1.3;margin-bottom:16px;padding:10px 26px 12px 22px;display:table;
@@ -159,10 +211,27 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
     else:  # point (और बिना stat का stat)
         n = f"{num:02d}"
         of = f"<span class='of'>/ {total_points:02d}</span>" if total_points > 1 else ""
-        main = f"<div class='main'><div class='badge'>{n}{of}</div><h1>{head}</h1>" + \
+        ic = icon_svg(pick_icon(scene), 62 if v else 54, "#1a1a1a")
+        main = f"<div class='main'><div class='row0'><div class='badge'>{n}{of}</div><div class='ico'>{ic}</div></div><h1>{head}</h1>" + \
                ("<ul>" + "".join(f"<li>{esc(b)}</li>" for b in bullets[:3]) + "</ul>" if bullets else "<div class='bar'></div>") + "</div>"
+    lower = ""
+    if k == "title":
+        org = "Viksit Bharat Fourth Column Welfare Foundation" if lang == "en" else "विकसित भारत फ़ोर्थ कॉलम वेलफ़ेयर फ़ाउंडेशन"
+        lower = f"<div class='lt'><i></i><div><b>VBFC</b><span>{esc(org)}</span></div></div>"
     body = f"<div class='root'><div class='scrim'></div><div class='brand'><img src='{EMBLEM}'><b>VBFC</b></div>" \
-           f"<div class='tag'>{esc(tag)}</div>{main}<div class='flag'></div></div>"
+           f"<div class='tag'>{esc(tag)}</div>{main}{lower}<div class='flag'></div></div>"
+    if only:
+        hide = {
+            "base": ".main,.out,.lt{visibility:hidden}",
+            "head": ".scrim,.brand,.tag,.flag,.lt,ul{visibility:hidden}",
+            "lower": ".scrim,.brand,.tag,.flag,.main,.out{visibility:hidden}",
+        }.get(only)
+        if hide is None and only.startswith("li"):
+            kk = int(only[2:]) + 1
+            hide = (".scrim,.brand,.tag,.flag,.lt,.main>*:not(ul){visibility:hidden}"
+                    f"ul{{visibility:visible}}li{{visibility:hidden}}li:nth-child({kk}){{visibility:visible}}")
+            hide = hide.replace("ul{{", "ul{").replace("}}", "}")
+        css += hide or ""
     p.shot(body, css, W, H, out, transparent=True)
 
 
@@ -204,3 +273,40 @@ def caption_png(p: Painter, text: str, orient: str, out: str):
         background:rgba(0,0,0,.66);padding:14px 34px 18px;border-radius:26px;text-shadow:0 2px 8px rgba(0,0,0,.6)}}
     """
     p.shot(f"<div class='w'><div class='t'>{esc(text)}</div></div>", css, cw, ch, out, transparent=True)
+
+
+# ---------------------------------------------------------------- थंबनेल / कवर (क्लिक खींचने वाला)
+def thumbnail(p: Painter, bg_path: str, scene: dict, style_key: str, orient: str, lang: str, out: str, title: str = ""):
+    """पहले दृश्य की पृष्ठभूमि पर बड़ा साफ़ शीर्षक, चमकीली पट्टी और ब्रांड — कवर/थंबनेल के लिए।
+    नोट: Instagram का ग्रिड 9:16 को बीच से 3:4 काटता है, इसलिए पाठ बीच के हिस्से में रखा है।"""
+    st = get_style(style_key)
+    W, H = dims(orient)
+    v = orient == "v"
+    acc = st["accent"]
+    words = (title or scene.get("headline") or "").split()
+    txt = " ".join(words[:5]) + ("…" if len(words) > 5 and not title else "")   # थंबनेल पर 3-5 शब्द ही (बड़े और पढ़ने लायक)
+    head = esc(txt)
+    tag = st["tag_en"] if lang == "en" else st["tag_hi"]
+    hs = 150 if v else 160
+    bgu = "file://" + os.path.abspath(bg_path)
+    css = f"""
+    .root{{position:absolute;inset:0;overflow:hidden;color:#fff}}
+    .bg{{position:absolute;inset:0;background:#0A3C69 url('{bgu}') center/cover no-repeat;filter:saturate(1.18) contrast(1.06)}}
+    .vg{{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 35%,rgba(0,0,0,.55) 100%),
+        linear-gradient(180deg,rgba(0,0,0,.55) 0%,rgba(0,0,0,.05) 30%,rgba(0,0,0,.05) 55%,rgba(0,0,0,.82) 100%)}}
+    .brand{{position:absolute;left:{48 if v else 60}px;top:{150 if v else 44}px;display:flex;align-items:center;gap:14px;background:#fff;border-radius:60px;
+        padding:8px 28px 8px 10px;box-shadow:0 6px 22px rgba(0,0,0,.35)}}
+    .brand img{{width:{72 if v else 62}px;height:{72 if v else 62}px}}.brand b{{font-size:{44 if v else 38}px;font-weight:800;color:{BLUE}}}
+    .tag{{position:absolute;right:{48 if v else 60}px;top:{162 if v else 56}px;background:{acc};color:#1a1a1a;font-weight:800;font-size:{38 if v else 34}px;
+        padding:8px 30px;border-radius:40px;box-shadow:0 6px 22px rgba(0,0,0,.35)}}
+    .t{{position:absolute;left:{56 if v else 110}px;width:{W - 112 if v else 1500}px;{'top:620px' if v else 'top:300px'}}}
+    h1{{margin:0;font-weight:800;font-size:{hs}px;line-height:1.16;text-shadow:0 6px 28px rgba(0,0,0,.7);
+        background:linear-gradient(transparent 62%,{acc}cc 62%,{acc}cc 92%,transparent 92%);display:inline;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:0 10px}}
+    .rib{{position:absolute;left:0;bottom:{300 if v else 90}px;background:{acc};color:#1a1a1a;font-weight:800;font-size:{52 if v else 50}px;padding:12px 54px 16px 40px;
+        border-radius:0 60px 60px 0;box-shadow:0 8px 26px rgba(0,0,0,.4)}}
+    .flag{{position:absolute;left:0;bottom:0;width:{W}px;height:14px;background:linear-gradient(90deg,{SAFFRON} 33.3%,#fff 33.3%,#fff 66.6%,{GREEN} 66.6%)}}
+    """
+    body = (f"<div class='root'><div class='bg'></div><div class='vg'></div><div class='brand'><img src='{EMBLEM}'><b>VBFC</b></div>"
+            f"<div class='tag'>{esc(tag)}</div><div class='t'><h1>{head}</h1></div>"
+            f"<div class='rib'>{'Watch till the end' if lang == 'en' else 'पूरा देखिए, काम की बात'}</div><div class='flag'></div></div>")
+    p.shot(body, css, W, H, out, transparent=False, jpg=True)
