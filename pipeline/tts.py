@@ -13,7 +13,7 @@ VOICES = {
 }
 
 
-def _voice(lang: str, gender: str):
+def _voice(lang: str, gender: str, chosen: str = ""):
     from .langs import info
     t = info(lang)["tts"]
     if t:
@@ -24,6 +24,8 @@ def _voice(lang: str, gender: str):
         g = env("TTS_VOICE_F_" + lang.upper(), g)
     else:
         g = env("TTS_VOICE_M_" + lang.upper(), g)
+    if chosen and chosen.startswith(_lcode(lang)):
+        g = chosen  # पैनल में सुनकर चुनी गई Google आवाज़
     return g, e
 
 
@@ -46,11 +48,11 @@ def _chunks(text: str, limit: int = 1500) -> list:
     return out or [text]
 
 
-def _google(text: str, lang: str, gender: str, out_wav: str) -> None:
+def _google(text: str, lang: str, gender: str, out_wav: str, chosen: str = "") -> None:
     key = env("GOOGLE_TTS_KEY")
     if not key:
         raise RuntimeError("GOOGLE_TTS_KEY नहीं है")
-    voice, _ = _voice(lang, gender)
+    voice, _ = _voice(lang, gender, chosen)
     rate = float(env("TTS_RATE", "0.96"))
     parts = []
     for i, ch in enumerate(_chunks(text)):
@@ -96,7 +98,7 @@ def _edge(text: str, lang: str, gender: str, out_wav: str) -> None:
     os.remove(mp3)
 
 
-def synth(text: str, lang: str, gender: str, out_wav: str) -> float:
+def synth(text: str, lang: str, gender: str, out_wav: str, voice_name: str = "") -> float:
     """text -> out_wav (24kHz mono)। लौटाता है: अवधि (सेकंड)।"""
     text = re.sub(r"\s+", " ", text).strip()
     errs = []
@@ -104,7 +106,7 @@ def synth(text: str, lang: str, gender: str, out_wav: str) -> float:
         if name == "edge-tts" and env("TTS_NO_FALLBACK") == "1":
             break
         try:
-            fn(text, lang, gender, out_wav)
+            fn(text, lang, gender, out_wav, voice_name) if fn is _google else fn(text, lang, gender, out_wav)
             d = duration(out_wav)
             if d < 0.3:
                 raise RuntimeError("आवाज़ बहुत छोटी")

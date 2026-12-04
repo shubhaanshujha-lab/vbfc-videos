@@ -139,7 +139,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
         for i, sc in enumerate(scenes):
             wav = os.path.join(work, f"n{i}.wav")
             vlang = "hi" if info(lang).get("translit") else lang
-            d = tts.synth(sc.get("voice_text") or sc["narration"], vlang, gender, wav)
+            d = tts.synth(sc.get("voice_text") or sc["narration"], vlang, gender, wav, job.get("voice_name") or "")
             lead, dur = scene_pad(i, n, d)
             bg = usermedia.prepare(uassign[i], orient, work, i) if i in uassign else None
             if bg is None:
