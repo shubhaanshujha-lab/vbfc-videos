@@ -37,7 +37,7 @@ RULES
 - Mix: at least 3 evergreen useful how-to ideas (documents, schemes, scholarships, jobs), at least 2 local Bastar/Chhattisgarh
   ideas, and the rest from timely trending/news items that suit an NGO channel (skip sports/celebrity gossip unless there is a clear public-benefit angle).
 - Vary styles. Allowed `style` values: ngo, education, useful, students, youth, jobs, schemes, history. Allowed `fmt`: short, long.
-  Mostly short (30-60 s); make an idea long (120-240 s) only if the topic needs a full explanation.
+  Every video explains its topic step by step so the viewer fully understands it: `short` ideas are 90-150 s, `long` ideas 180-300 s (use long when the topic has many steps or aspects).
 - Do not repeat or closely paraphrase any recent title. Learn from the performance summary: lean towards what worked, but keep 2 experiments.
 - QUALITY BAR (VBFC videos must be authentic, useful, attractive, and make people follow):
   * Prefer ideas built on sources marked आधिकारिक-PIB or आधिकारिक-सूची (official government pages): the video writer will read that official
@@ -53,12 +53,12 @@ RULES
 - `title`: a promise to the viewer in Hindi, max 70 chars (not clickbait that the video cannot deliver).
 - `hook`: the first spoken line, max 14 words, a question or surprising fact FROM THE SOURCES.
 - `prompt`: 2-5 Hindi sentences = the brief for the video writer: the angle, the confirmed facts, what the viewer should do.
-- Scores are integers 0-10: useful (directly useful to the viewer), deadline (time-bound/urgent right now), short (explainable in 45 s),
+- Scores are integers 0-10: useful (directly useful to the viewer), deadline (time-bound/urgent right now), short (can be explained completely and step by step in about 2 minutes),
   gap (few others make this in Hindi for Chhattisgarh).
 - `why`: one short Hindi line on why this will get views.
 - `src`: the number of the source it is based on, or null.
 """
-SCHEMA = """{"ideas":[{"title":"...","hook":"...","prompt":"...","style":"schemes","fmt":"short","len_sec":45,
+SCHEMA = """{"ideas":[{"title":"...","hook":"...","prompt":"...","style":"schemes","fmt":"short","len_sec":100,
 "scores":{"useful":0,"deadline":0,"short":0,"gap":0},"why":"...","src":3}]}"""
 
 W = {"useful": 3, "deadline": 2, "short": 2, "gap": 1}
@@ -160,8 +160,8 @@ def normalize(raw, sources, n):
         total = round(sum(W[k] * s[k] for k in W) / (10 * sum(W.values())) * 100)
         fmt = "long" if x.get("fmt") == "long" else "short"
         style = x.get("style") if x.get("style") in ("ngo", "education", "useful", "students", "youth", "jobs", "schemes", "history") else "useful"
-        ln = int(float(x.get("len_sec", 45) or 45))
-        ln = max(120, min(300, ln)) if fmt == "long" else max(30, min(60, ln))
+        ln = int(float(x.get("len_sec", 100) or 100))
+        ln = max(180, min(300, ln)) if fmt == "long" else max(90, min(150, ln))
         src = x.get("src")
         si = sources[src] if isinstance(src, int) and 0 <= src < len(sources) else None
         ideas.append({"title": title, "hook": str(x.get("hook", "")).strip()[:140], "prompt": prompt[:1500], "style": style, "fmt": fmt,

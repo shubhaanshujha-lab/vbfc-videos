@@ -23,6 +23,21 @@ HARD RULES
 - Image prompts must be generic scenes (no real people, politicians, celebrities, logos, flags with text, or text
   in the picture). Prefer Indian rural/urban everyday settings.
 
+YOUR VOICE: you are the experienced, sensible elder friend (बड़ा भाई / समझदार दोस्त) who has already been through this process and now explains it
+patiently to someone he cares about: warm, confident, practical, never preachy, never like a government notice or a news reader. You anticipate
+the viewer's doubts ("अगर ये कागज़ न हो तो?", "यहाँ लोग अक्सर ग़लती करते हैं") and answer them before they ask.
+
+LANGUAGE QUALITY (spoken Hindi; the same care in any other language)
+- Write the way a clear-spoken person from Chhattisgarh talks to a friend: everyday words, complete natural sentences, correct grammar and
+  gender/number agreement. NOT a word-for-word translation from English, NOT bookish Sanskritised Hindi.
+- Prefer: "और" (not तथा/एवं), "या" (not अथवा), "लेकिन" (not किन्तु/परन्तु), "इसलिए" (not अतः), "ज़रूरी" (not आवश्यक), "बहुत" (not अत्यंत),
+  "ये/ऊपर बताए" (not उक्त/निम्नलिखित), "इस्तेमाल" (not प्रयोग), "जमा करना", "बनवाना", "मिलता है", "पहुँचना".
+- English words only when people really use them (फ़ॉर्म, कार्ड, मोबाइल, आधार, ऑनलाइन, OTP, पोर्टल): say them in Devanagari and explain a new one
+  once in plain words. Spell out abbreviations the first time ("पीएम-जय यानी आयुष्मान भारत").
+- Natural connectors that keep a spoken rhythm: "अब", "सबसे पहले", "इसके बाद", "ध्यान रखिए", "सबसे ज़रूरी बात", "और हाँ", "अब सवाल ये है".
+  Vary how sentences begin. No repeated filler, no stacked adjectives, no long sentences (max ~20 words).
+- Make it concrete: a generic example is welcome ("मान लीजिए आपके पास राशन कार्ड है ...") but never invent real people, case histories or statistics.
+
 MAKE IT WATCHABLE (this decides whether people watch or scroll away)
 - Scene 1 is a HOOK, spoken in the first 3 seconds: a surprising fact FROM THE GIVEN MATERIAL, a direct question to
   the viewer, or a bold promise ("इस वीडियो में जानिए ..."). Max 14 words. Never start with greetings, "आज हम बात
@@ -73,7 +88,7 @@ def build_prompt(job: dict) -> str:
     fmt = job.get("fmt", "short")
     tsec = int(job.get("target_sec") or (50 if fmt == "short" else 240))
     words = target_words(fmt, tsec, lang)
-    n_scenes = max(6, min(12, round(tsec / 6))) if fmt == "short" else max(12, min(36, round(tsec / 9)))
+    n_scenes = max(6, min(12 if (job.get("depth") or "full") != "full" else 22, round(tsec / 6))) if fmt == "short" else max(12, min(36, round(tsec / 9)))
     mode = job.get("mode", "topic")
     user = (job.get("prompt") or "").strip()
     if mode == "text":
@@ -95,6 +110,17 @@ def build_prompt(job: dict) -> str:
                       "Describe generic characters and places only; never name any film, studio, actor or brand.")
     if (job.get("lang") or "hi") in ("gon", "hlb", "bhx"):
         kind_hint += " The narration is in a low-resource tribal language: keep it simple and short, prefer well-known words."
+    if (job.get("depth") or "full") == "full" and mode != "text":
+        kind_hint += (" DEPTH = FULL UNDERSTANDING: after watching this one video the viewer must understand the topic well enough to act on it. "
+                      "Cover EVERY important aspect the material or topic needs, in this logical order (skip a part only if it truly does not apply; "
+                      "for a non-process topic such as history or awareness use: background -> key points -> why it matters -> what you can do): "
+                      "(1) hook; (2) why this matters to the viewer, one concrete benefit; (3) who it is for and who is NOT eligible; "
+                      "(4) what you need, as a short checklist (documents/things); (5) the STEPS in order, one step per scene, each starting with a "
+                      "clear step cue like 'सबसे पहले', 'दूसरा कदम', 'अब तीसरा कदम' and saying what to do, where, and what you will see; "
+                      "(6) the common mistakes and myths, each with the fix; (7) cost, time, deadline, where to ask or complain/helpline - ONLY if the material "
+                      "gives it, otherwise say to check the official site; (8) a quick recap of 3 points, one action to take today, and the share line. "
+                      "Steps may use 15-25 words. Make the scene headline for steps 'स्टेप 1: ...' style, short. Never skip a step to save time.")
+        n_scenes = max(n_scenes, min(24, round(tsec / 6)))
     facts = (job.get("_facts") or {}).get("text")
     if facts:
         kind_hint += (" OFFICIAL SOURCE MATERIAL is given below. Every fact, figure, date, amount, eligibility rule, document name, website "
@@ -301,7 +327,7 @@ def normalize(raw: dict, job: dict) -> dict:
     lang = job.get("lang", "hi")
     scenes = []
     for sc in (raw.get("scenes") or []):
-        nar = _clean(sc.get("narration"))
+        nar = _plain(_clean(sc.get("narration")), lang)
         if not nar:
             continue
         kind = sc.get("kind") if sc.get("kind") in ("title", "point", "stat", "quote") else "point"
@@ -335,6 +361,20 @@ def normalize(raw: dict, job: dict) -> dict:
     if len(tt.split()) > 6:
         tt = ""
     return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "thumb_text": tt, "scenes": scenes, "source": src}
+
+
+_PLAIN = [("तथा", "और"), ("एवं", "और"), ("अथवा", "या"), ("किन्तु", "लेकिन"), ("परन्तु", "लेकिन"), ("अतः", "इसलिए"), ("उक्त", "यह"),
+          ("निम्नलिखित", "ये"), ("अत्यंत", "बहुत"), ("अत्यधिक", "बहुत ज़्यादा"), ("समस्त", "सभी"), ("आवश्यकता", "ज़रूरत"), ("आवश्यक", "ज़रूरी")]
+_PLAIN_RE = [(re.compile(r"(?<![\u0900-\u097F])" + a + r"(?![\u0900-\u097F])"), b) for a, b in _PLAIN]
+
+
+def _plain(t: str, lang: str) -> str:
+    """हिंदी में किताबी शब्दों को बोलचाल के शब्दों से बदलता है (सिर्फ़ सुरक्षित, एक-से-एक बदलाव)।"""
+    if lang != "hi":
+        return t
+    for rx, b in _PLAIN_RE:
+        t = rx.sub(b, t)
+    return t
 
 
 def _clean_caption(c) -> str:
