@@ -207,7 +207,7 @@ def overlay(p: Painter, scene: dict, style_key: str, orient: str, num: int, tota
     elif k == "outro":
         main = f"<div class='out'><div class='card'><img src='{EMBLEM}'></div><h1>{head}</h1>" \
                f"<div class='url'>{esc(bullets[0] if bullets else 'vbfc.org.in')}</div>" \
-               f"<div class='plat'>Facebook · Instagram · YouTube</div></div>"
+               f"<div class='plat'>Facebook · Instagram · YouTube</div>" + (f"<div class='plat' style='margin-top:14px;opacity:.85'>{esc(bullets[1])}</div>" if len(bullets) > 1 and bullets[1] else "") + "</div>"
     else:  # point (और बिना stat का stat)
         n = f"{num:02d}"
         of = f"<span class='of'>/ {total_points:02d}</span>" if total_points > 1 else ""

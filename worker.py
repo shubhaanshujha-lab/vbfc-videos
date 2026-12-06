@@ -109,6 +109,10 @@ def process(job: dict) -> None:
     if script is None:
         script = S.make_script(job)
         log(f"स्क्रिप्ट बनी: {len(script['scenes'])} दृश्य")
+        chk = (script.get("_check") or {}).get("status")
+        if chk == "issues":
+            log("तथ्य-जाँच में स्रोत से न मिलने वाली बातें मिलीं — स्क्रिप्ट जाँच के लिए रोक रहा हूँ")
+            job["review"] = 1
         if job.get("review"):
             try:
                 make_previews(job, script)

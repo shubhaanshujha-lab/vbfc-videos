@@ -1,6 +1,6 @@
 """रोज़ के विषय-सुझाव: Google रुझान + ख़बरें + आपके पुराने वीडियो के नतीजे -> AI से 10 स्कोर किए हुए सुझाव।
 हर स्रोत अलग से try में है: कोई स्रोत न चले तो बाक़ी से काम चलता है।"""
-import re, time, urllib.parse
+import random, re, time, urllib.parse
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
@@ -39,6 +39,17 @@ RULES
 - Vary styles. Allowed `style` values: ngo, education, useful, students, youth, jobs, schemes, history. Allowed `fmt`: short, long.
   Mostly short (30-60 s); make an idea long (120-240 s) only if the topic needs a full explanation.
 - Do not repeat or closely paraphrase any recent title. Learn from the performance summary: lean towards what worked, but keep 2 experiments.
+- QUALITY BAR (VBFC videos must be authentic, useful, attractive, and make people follow):
+  * Prefer ideas built on sources marked आधिकारिक-PIB or आधिकारिक-सूची (official government pages): the video writer will read that official
+    page, so these ideas can be accurate. News/trend items only tell what is happening now; their details cannot be verified by the writer.
+  * Every idea needs a UNIQUE ANGLE, not a generic "what is X" explainer that many channels already made: myth vs fact, the common mistake that
+    gets a form rejected, a checklist ("3 दस्तावेज़"), step-by-step on the official portal, a scam warning, or a local Bastar/Chhattisgarh angle.
+    Write the angle in `prompt` as "कोण: ...".
+  * Give each idea a recurring SERIES so viewers have a reason to follow. Pick one name: "सही जानकारी, सही हक़" (schemes/rights),
+    "नौकरी और पढ़ाई" (jobs/students), "ठगी से बचो" (scams/safety), "बस्तर की बात" (local), "किसान की बात" (farming).
+    Write it in `prompt` as "सीरीज़: ...".
+  * `hook`: start by naming WHO it is for in the first words (e.g. "बस्तर के किसान भाइयो", "10वीं पास युवाओ") or open with a myth, a costly
+    mistake or a concrete number FROM THE SOURCE. The most useful point must come within 3 seconds.
 - `title`: a promise to the viewer in Hindi, max 70 chars (not clickbait that the video cannot deliver).
 - `hook`: the first spoken line, max 14 words, a question or surprising fact FROM THE SOURCES.
 - `prompt`: 2-5 Hindi sentences = the brief for the video writer: the angle, the confirmed facts, what the viewer should do.
@@ -100,6 +111,14 @@ def fetch_news(q, label, limit=6, days=3):
 
 def gather():
     items, notes = [], []
+    try:  # आधिकारिक स्रोत पहले: PIB की हिंदी विज्ञप्तियाँ + हमारी आधिकारिक विषय-सूची (हर बार 8 अलग-अलग)
+        from .sources import pib_hindi, bank_items
+        items += pib_hindi()
+        b = bank_items()
+        random.shuffle(b)
+        items += b[:8]
+    except Exception as e:
+        notes.append(f"आधिकारिक स्रोत नहीं मिले ({str(e)[:80]})")
     try:
         items += fetch_trends()
     except Exception as e:
@@ -116,7 +135,9 @@ def gather():
         if k not in seen:
             seen.add(k)
             uniq.append(it)
-    return uniq[:70], notes
+    off = [i for i in uniq if i["kind"].startswith("आधिकारिक")]
+    rest = [i for i in uniq if not i["kind"].startswith("आधिकारिक")]
+    return (off + rest)[:80], notes
 
 
 def build_prompt(sources, ctx):

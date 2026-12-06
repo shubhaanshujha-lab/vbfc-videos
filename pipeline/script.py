@@ -33,6 +33,12 @@ MAKE IT WATCHABLE (this decides whether people watch or scroll away)
 - Build curiosity: tease the best point early ("आख़िर में सबसे ज़रूरी बात बताऊँगा"), then deliver it.
 - Finish with one clear takeaway and a call to action in the last scene's narration: share with someone who needs
   it / save it / comment a question. (The "follow VBFC" scene is added automatically.)
+- Hook formulas that work (pick ONE that fits, built only from the given material): (a) call out the viewer's identity in the first
+  words ("बस्तर के किसान भाइयो", "10वीं पास युवाओ"); (b) a myth vs fact ("लोग मानते हैं ..., पर सच यह है"); (c) a costly mistake ("ये एक ग़लती
+  और आपका फ़ॉर्म रद्द"); (d) a concrete number or deadline from the material; (e) the payoff first, explanation after.
+  Put the most useful point in the first 3 seconds, not at the end.
+- Give people a reason to FOLLOW: `follow_line` = one short sentence (max 14 words) saying what regular, dependable value this
+  channel gives them (for example "हर हफ़्ते सरकारी योजनाओं की सही और जाँची हुई जानकारी, सिर्फ़ यहाँ"). It is spoken just before the follow call.
 - visual_query and image_prompt must be CONCRETE and DIFFERENT in every scene (specific people doing specific
   things, places, objects), so the video never repeats the same picture.
 STYLE: {tone}
@@ -41,6 +47,8 @@ STYLE: {tone}
 SCHEMA = """{
   "title": "catchy video title, max 80 chars, {lang_name}",
   "thumb_text": "THUMBNAIL text: 3-5 words only, bold curiosity or benefit phrase (not a full sentence), {lang_name}",
+  "follow_line": "one short sentence: the regular value of following this channel, {lang_name}",
+  "source": "short label of the official source(s) used, e.g. 'स्रोत: PIB / pmjay.gov.in' - ONLY if SOURCE MATERIAL was given, else empty",
   "caption": "social caption: 2-4 short lines + a call to action, {lang_name}, no hashtags",
   "scenes": [
     {
@@ -87,8 +95,15 @@ def build_prompt(job: dict) -> str:
                       "Describe generic characters and places only; never name any film, studio, actor or brand.")
     if (job.get("lang") or "hi") in ("gon", "hlb", "bhx"):
         kind_hint += " The narration is in a low-resource tribal language: keep it simple and short, prefer well-known words."
+    facts = (job.get("_facts") or {}).get("text")
+    if facts:
+        kind_hint += (" OFFICIAL SOURCE MATERIAL is given below. Every fact, figure, date, amount, eligibility rule, document name, website "
+                      "and phone number in the narration MUST come from it (or from the user input). If the material does not say it, do not "
+                      "state it; tell the viewer to check the official site instead. Do not pad with general knowledge. The material can be "
+                      "messy website text: ignore menus and navigation.")
     return f"{task}\n{kind_hint}\nFormat: {'vertical short (9:16)' if fmt == 'short' else 'horizontal long video (16:9)'}, " \
-           f"about {tsec} seconds.\n\nUSER INPUT:\n\"\"\"\n{user}\n\"\"\""
+           f"about {tsec} seconds.\n\nUSER INPUT:\n\"\"\"\n{user}\n\"\"\"" + \
+           (f"\n\nOFFICIAL SOURCE MATERIAL:\n\"\"\"\n{facts}\n\"\"\"" if facts else "")
 
 
 def _call_gemini(system: str, prompt: str) -> dict:
@@ -310,18 +325,68 @@ def normalize(raw: dict, job: dict) -> dict:
         if not s["headline"]:
             s["headline"] = " ".join(s["narration"].split()[:6])
     o = OUTRO[lang]
-    scenes.append({"kind": "outro", "headline": o["headline"], "bullets": [o["sub"]], "stat": None,
-                   "narration": o["narration"], "voice_text": o.get("voice_text", ""), "visual_query": "", "image_prompt": ""})
+    src = _clean(raw.get("source"))[:80] if (job.get("_facts") or {}).get("text") else ""
+    fl = _clean(raw.get("follow_line"))
+    fl = fl if (fl and len(fl.split()) <= 18 and not _linfo(lang).get("translit")) else ""
+    scenes.append({"kind": "outro", "headline": o["headline"], "bullets": [o["sub"]] + ([src] if src else []), "stat": None,
+                   "narration": (fl + " " + o["narration"]).strip(), "voice_text": o.get("voice_text", ""), "visual_query": "", "image_prompt": ""})
     title = _clean(raw.get("title")) or scenes[0]["headline"]
     tt = _clean(raw.get("thumb_text"))
     if len(tt.split()) > 6:
         tt = ""
-    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "thumb_text": tt, "scenes": scenes}
+    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "thumb_text": tt, "scenes": scenes, "source": src}
 
 
 def _clean_caption(c) -> str:
     c = re.sub(r"[#*_`~]+", "", str(c or ""))
     return re.sub(r"[ \t]+", " ", c).strip()
+
+
+def _gather_facts(job: dict) -> dict:
+    """आधिकारिक लिंकों से पाठ लाता है (न मिले तो बिना स्रोत के चलता है — जाँच-चिह्न 'nosource' लगेगा)।"""
+    f = {"text": "", "used": [], "skipped": []}
+    if job.get("source_urls"):
+        try:
+            from .sources import collect_facts
+            f = collect_facts(job)
+            log(f"स्रोत: {len(f['used'])} आधिकारिक पन्ने पढ़े" + (f", {len(f['skipped'])} छोड़े" if f["skipped"] else ""))
+        except Exception as e:
+            log(f"स्रोत नहीं पढ़ पाए ({str(e)[:100]})")
+    job["_facts"] = f
+    return f
+
+
+VERIFY_SYSTEM = """You are a strict fact-checker for short videos made by an NGO. You get a video script and the OFFICIAL SOURCE MATERIAL it should be based on.
+List every concrete claim in the narration (figures, dates, amounts, eligibility rules, document names, website addresses, phone numbers, names of schemes or offices, legal or medical statements) that is NOT supported by the source material.
+General connecting sentences and calls to action are fine. Be literal: a number in the script that is not in the material is unsupported.
+Output ONLY JSON: {"unsupported":[{"scene":1,"claim":"short quote in the script's language","why":"short reason in Hindi"}]}. Empty list if everything is supported."""
+
+
+def _check(script: dict, facts: dict, job: dict) -> dict:
+    """स्क्रिप्ट को स्रोत से मिलाता है। status: verified | issues | nosource | unchecked"""
+    if not facts.get("text"):
+        why = "; ".join(f"{u}: {w}" for u, w in facts.get("skipped", []))[:200]
+        return {"status": "nosource", "issues": [], "note": why}
+    try:
+        narr = "\n".join(f"[{i + 1}] {sc['narration']}" for i, sc in enumerate(script["scenes"]) if sc.get("kind") != "outro")
+        raw = _call_llm(VERIFY_SYSTEM, f"SCRIPT:\n{narr}\n\nOFFICIAL SOURCE MATERIAL:\n{facts['text']}", job.get("ai_model") or "")
+        bad = []
+        for x in (raw.get("unsupported") or [])[:12]:
+            if isinstance(x, dict) and x.get("claim"):
+                bad.append({"scene": int(x.get("scene") or 0), "claim": _clean(x["claim"])[:160], "why": _clean(x.get("why"))[:120]})
+        return {"status": "issues" if bad else "verified", "issues": bad, "note": ""}
+    except Exception as e:
+        log(f"तथ्य-जाँच नहीं हो पाई ({str(e)[:100]})")
+        return {"status": "unchecked", "issues": [], "note": str(e)[:120]}
+
+
+def _add_sources(script: dict, facts: dict) -> None:
+    """कैप्शन के अंत में स्रोत-लिंक जोड़ता है (देखने वाला ख़ुद जाँच सके)।"""
+    if not facts.get("used"):
+        return
+    links = "\n".join(u for u, _ in facts["used"])
+    script["sources"] = [u for u, _ in facts["used"]]
+    script["caption"] = (script.get("caption", "").rstrip() + "\n\nस्रोत (आधिकारिक):\n" + links).strip()
 
 
 def make_script(job: dict) -> dict:
@@ -335,9 +400,13 @@ def make_script(job: dict) -> dict:
         sch = SCHEMA.replace("{lang_name}", li["name"])
         if li.get("translit"):
             sch = sch.replace('"narration":', '"voice_text": "the SAME narration transliterated into Devanagari so a Hindi voice can read it aloud",\n      "narration":', 1)
+        facts = _gather_facts(job)
         prompt = build_prompt(job) + "\n\nJSON SCHEMA:\n" + sch
         raw = _call_llm(system, prompt, job.get("ai_model") or "")
-        return normalize(raw, job)
+        script = normalize(raw, job)
+        script["_check"] = _check(script, facts, job)
+        _add_sources(script, facts)
+        return script
     except Exception as e:
         if mode == "text" and (job.get("prompt") or "").strip():
             log(f"AI के बिना टेक्स्ट सीधे बाँट रहा हूँ ({e})")
