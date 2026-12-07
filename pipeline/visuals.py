@@ -37,7 +37,10 @@ class Visuals:
         if self.mode == "ai":
             return ["ai", "stock"]
         # mix: स्टॉक (Pexels/Pixabay की key हो तो चलते क्लिप भी; वरना बिना key वाले खुले स्रोत Wikimedia/Openverse) और AI बारी-बारी
-        return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
+        if env("PEXELS_API_KEY") or env("PIXABAY_API_KEY"):
+            return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
+        # key न हो तो AI पहले (दृश्य-वर्णन के अनुसार बनती है); खुले स्रोत की फ़ोटो तभी जब AI न चले, और वह भी सिर्फ़ ठीक-ठाक मेल खाने पर
+        return ["ai", "stock"]
 
     def get(self, idx: int, scene: dict):
         """-> {'type': 'image'|'video'|'none', 'path': ...}"""
@@ -82,7 +85,9 @@ class Visuals:
 
     # ---- बिना key वाले खुले स्रोत: Wikimedia Commons, फिर Openverse ----
     _OK_LIC = ("cc0", "pd", "public domain", "cc by", "cc-by", "cc by-sa", "cc-by-sa", "gfdl", "attribution")
-    _BAD_WORDS = ("logo", "map of", "flag of", "diagram", "chart", "coat of arms", "svg", "icon", "poster", "screenshot",
+    _STOP = set("the a an of and in on at to for with from by is are was india indian image photo picture scene people person"
+                " man woman close up shot view street small large old new background".split())
+    _BAD_WORDS = ("painting", "portrait", "drawing", "engraving", "illustration", "sketch", "museum", "statue", "manuscript", "oil on", "logo", "map of", "flag of", "diagram", "chart", "coat of arms", "svg", "icon", "poster", "screenshot",
                   "stamp", "signature", "portrait of", "nude", "advert", "cover", "scan", "book", "manuscript")
 
     def _open_stock(self, idx, scene):
@@ -114,6 +119,15 @@ class Visuals:
         r = w / h
         return (r <= 1.1) if self.orient == "v" else (r >= 1.2)
 
+    def _relevant(self, q: str, *texts) -> bool:
+        """खोज-शब्दों में से कम से कम आधे (न्यूनतम 2) शीर्षक/वर्णन में मिलें, वरना फ़ोटो असंबद्ध मानी जाएगी।"""
+        toks = [w for w in re.findall(r"[a-z]{4,}", q.lower()) if w not in self._STOP]
+        if not toks:
+            return False
+        blob = " ".join(texts).lower()
+        hit = sum(1 for w in set(toks) if w[:5] in blob)
+        return hit >= min(len(set(toks)), max(2, (len(set(toks)) + 1) // 2))
+
     def _ok_title(self, t: str) -> bool:
         t = (t or "").lower()
         return t.endswith((".jpg", ".jpeg")) and not any(b in t for b in self._BAD_WORDS)
@@ -137,7 +151,9 @@ class Visuals:
                 continue
             if not lic or ("nc" in lic.split() or "-nc" in lic or "nd" in lic.replace("and", "")) or not any(k in lic for k in self._OK_LIC):
                 continue
-            if self._fit(ii.get("width"), ii.get("height")):
+            desc = re.sub(r"<[^>]+>", " ", (meta.get("ImageDescription", {}).get("value") or ""))
+            cats = (meta.get("Categories", {}).get("value") or "").replace("|", " ")
+            if self._fit(ii.get("width"), ii.get("height")) and self._relevant(q, pg.get("title", ""), desc, cats):
                 cand.append((pg, ii, meta, lic))
         self.rnd.shuffle(cand)
         for pg, ii, meta, lic in cand[:4]:
@@ -163,7 +179,8 @@ class Visuals:
         if r.status_code != 200:
             raise RuntimeError(f"HTTP {r.status_code}")
         res = [x for x in r.json().get("results", []) if ("ov", x.get("id")) not in self.used
-               and self._fit(x.get("width"), x.get("height")) and self._ok_title(x.get("title", "") + ".jpg")]
+               and self._fit(x.get("width"), x.get("height")) and self._ok_title(x.get("title", "") + ".jpg")
+               and self._relevant(q, x.get("title", ""), " ".join(t.get("name", "") for t in (x.get("tags") or [])))]
         self.rnd.shuffle(res)
         for x in res[:4]:
             out = os.path.join(self.work, f"bg{idx}.jpg")
