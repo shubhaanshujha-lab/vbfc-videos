@@ -27,16 +27,17 @@ def is_real(look: str) -> bool:
     return key(look) == "real"
 
 
-INDIA_CTX = ("authentic Indian scene, Indian people with warm brown skin and black hair, everyday Indian clothing "
-             "(cotton saree or salwar-kurta for women, kurta or shirt with dhoti/trousers and a gamchha for men, school uniforms for students), "
-             "realistic central-India (Chhattisgarh) surroundings: mud-and-tile village houses, sal and mahua trees, red-earth lanes, paddy fields, "
-             "or an ordinary Indian small-town street, government office, clinic or school where the scene needs it")
+INDIA_CTX = "set in India, Indian people in everyday Indian clothing"   # छोटा रखें: लंबा संदर्भ दृश्य-वर्णन को दबा देता है (हर तस्वीर एक-सी खेत वाली बन जाती है)
 NEG_BASE = ("text, letters, words, numbers, signboards, logos, watermark, western people, european or caucasian faces, american suburb, snow, "
             "skyscraper city, deformed hands, extra fingers, distorted or melted faces, blurry, low quality")
 
 
-def india_context() -> str:
-    return INDIA_CTX
+def india_context(prompt: str = "") -> str:
+    """दृश्य-वर्णन में लोग हों तभी पहनावे का संकेत; वरना सिर्फ़ 'India'। (वर्णन ही मुख्य है, संदर्भ बस हल्का सहारा)"""
+    p = (prompt or "").lower()
+    if any(w in p for w in ("man", "woman", "farmer", "student", "child", "girl", "boy", "people", "family", "official", "worker", "villager", "elder")):
+        return INDIA_CTX
+    return "set in India"
 
 
 def negative(look: str) -> str:

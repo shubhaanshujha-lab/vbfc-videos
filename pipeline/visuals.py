@@ -291,7 +291,7 @@ class Visuals:
             return None
 
     def _dup(self, fp) -> bool:
-        return fp is not None and any(bin(fp ^ o).count("1") <= 5 for o in self._fps)
+        return fp is not None and any(bin(fp ^ o).count("1") <= 8 for o in self._fps)
 
     def _ai(self, idx, scene, _try=0):
         prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
@@ -299,7 +299,7 @@ class Visuals:
             return None
         base_prompt = prompt
         # भारतीय लोग/पहनावा/परिवेश हर तस्वीर में पक्का करने के लिए: दृश्य-वर्णन पहले, फिर भारत-संदर्भ, फिर शैली
-        prompt = f"{prompt.rstrip('. ')}. {looks.india_context()}, {looks.suffix(self.look)}"
+        prompt = f"{prompt.rstrip('. ')}. {looks.india_context(prompt)}, {looks.suffix(self.look)}"
         w, h = (768, 1344) if self.orient == "v" else (1344, 768)
         pkey = env("POLLINATIONS_API_KEY")
         hdr = None
