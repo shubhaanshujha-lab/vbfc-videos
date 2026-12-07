@@ -1,6 +1,6 @@
 """दृश्य: Pexels (फ़ोटो/क्लिप), AI तस्वीर (Pollinations), या सिर्फ़ डिज़ाइन की हुई स्लाइड।
 जो स्रोत विफल हो, अगला आज़माया जाता है; आख़िर में हमेशा डिज़ाइन स्लाइड।"""
-import os, random, time, urllib.parse
+import os, random, re, time, urllib.parse
 from .common import env, http, log, ffmpeg
 from .styles import get_style
 from . import looks
@@ -23,6 +23,8 @@ class Visuals:
         self.pool = []        # अब तक मिली पृष्ठभूमियाँ: कुछ न मिले तो इन्हीं को दोबारा (नए ज़ूम के साथ) बरतना
         self._last_ai = 0.0
         self._fps = []        # अब तक की AI तस्वीरों की उँगली-छाप (दोहराव पकड़ने के लिए)
+        self.credits = []     # खुले-लाइसेंस वाली फ़ोटो के श्रेय (कैप्शन में जुड़ते हैं)
+        self._open_dead = set()  # जिन खुले स्रोतों ने मना किया, उन्हें इस वीडियो में दोबारा न आज़माएँ
 
     # ---- स्रोतों का क्रम ----
     def order(self, idx: int, kind: str) -> list:
@@ -31,13 +33,11 @@ class Visuals:
         if not looks.is_real(self.look):
             return ["ai"]          # कार्टून/पिक्सर/बॉलीवुड आदि स्टॉक से नहीं मिलते — सिर्फ़ AI चित्र
         if self.mode == "stock":
-            return ["stock", "ai"] if env("PEXELS_API_KEY") else ["ai"]
+            return ["stock", "ai"]
         if self.mode == "ai":
             return ["ai", "stock"]
-        # mix: हर दृश्य में असली फ़ोटो/क्लिप चाहिए। कुंजी हो तो स्टॉक (चलता हुआ क्लिप) पहले, वरना AI तस्वीर
-        if env("PEXELS_API_KEY") or env("PIXABAY_API_KEY"):
-            return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
-        return ["ai"]
+        # mix: स्टॉक (Pexels/Pixabay की key हो तो चलते क्लिप भी; वरना बिना key वाले खुले स्रोत Wikimedia/Openverse) और AI बारी-बारी
+        return ["stock", "ai"] if idx % 3 != 2 else ["ai", "stock"]
 
     def get(self, idx: int, scene: dict):
         """-> {'type': 'image'|'video'|'none', 'path': ...}"""
@@ -76,7 +76,127 @@ class Visuals:
                 log(f"दृश्य {idx + 1}: Pexels विफल ({str(e)[:100]})")
         if not res and env("PIXABAY_API_KEY"):
             res = self._pixabay(idx, scene)
+        if not res and env("OPEN_STOCK", "1") == "1":     # बिना key वाले खुले स्रोत
+            res = self._open_stock(idx, scene)
         return res
+
+    # ---- बिना key वाले खुले स्रोत: Wikimedia Commons, फिर Openverse ----
+    _OK_LIC = ("cc0", "pd", "public domain", "cc by", "cc-by", "cc by-sa", "cc-by-sa", "gfdl", "attribution")
+    _BAD_WORDS = ("logo", "map of", "flag of", "diagram", "chart", "coat of arms", "svg", "icon", "poster", "screenshot",
+                  "stamp", "signature", "portrait of", "nude", "advert", "cover", "scan", "book", "manuscript")
+
+    def _open_stock(self, idx, scene):
+        queries = []
+        for q in self._queries(scene):
+            q = " ".join(q.replace(",", " ").split())[:80]
+            if q and q not in queries:
+                queries.append(q)
+                if len(q.split()) > 3:                    # लंबा वाक्य कम नतीजे देता है: पहले तीन शब्द भी आज़माएँ
+                    queries.append(" ".join(q.split()[:3]))
+        for src in ("commons", "openverse"):
+            if src in self._open_dead:
+                continue
+            for q in queries:
+                try:
+                    res = self._commons(idx, q) if src == "commons" else self._openverse(idx, q)
+                except Exception as e:
+                    log(f"दृश्य {idx + 1}: {src} विफल ({str(e)[:100]})")
+                    self._open_dead.add(src)
+                    break
+                if res:
+                    return res
+        return None
+
+    def _fit(self, w, h) -> bool:
+        """चित्र ऊर्ध्वाधर/क्षैतिज फ़्रेम में बिना ज़्यादा कटे बैठे और काफ़ी बड़ा हो।"""
+        if not w or not h or max(w, h) < 1000 or min(w, h) < 640:
+            return False
+        r = w / h
+        return (r <= 1.1) if self.orient == "v" else (r >= 1.2)
+
+    def _ok_title(self, t: str) -> bool:
+        t = (t or "").lower()
+        return t.endswith((".jpg", ".jpeg")) and not any(b in t for b in self._BAD_WORDS)
+
+    def _commons(self, idx, q):
+        ua = {"User-Agent": env("OPEN_UA", "VBFCVideoBot/1.0 (https://vbfc.org.in; vbfc@vbfc.org.in)")}
+        prm = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 30,
+               "gsrsearch": f"{q} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|size|extmetadata",
+               "iiurlwidth": 1600 if self.orient != "v" else 1400}
+        r = http("GET", "https://commons.wikimedia.org/w/api.php", params=prm, headers=ua, timeout=40)
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        pages = list(((r.json().get("query") or {}).get("pages") or {}).values())
+        pages.sort(key=lambda p: p.get("index", 0))
+        cand = []
+        for pg in pages:
+            ii = (pg.get("imageinfo") or [{}])[0]
+            meta = ii.get("extmetadata") or {}
+            lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
+            if ("commons", pg.get("pageid")) in self.used or not self._ok_title(pg.get("title", "")):
+                continue
+            if not lic or ("nc" in lic.split() or "-nc" in lic or "nd" in lic.replace("and", "")) or not any(k in lic for k in self._OK_LIC):
+                continue
+            if self._fit(ii.get("width"), ii.get("height")):
+                cand.append((pg, ii, meta, lic))
+        self.rnd.shuffle(cand)
+        for pg, ii, meta, lic in cand[:4]:
+            url = ii.get("thumburl") or ii.get("url")
+            out = os.path.join(self.work, f"bg{idx}.jpg")
+            try:
+                self._download(url, out, headers=ua)
+            except Exception:
+                continue
+            if self._reject_img(out):
+                continue
+            self.used.add(("commons", pg.get("pageid")))
+            who = re.sub(r"<[^>]+>", "", (meta.get("Artist", {}).get("value") or "")).strip()[:50]
+            self._credit(f"{who or 'Wikimedia Commons'} ({(meta.get('LicenseShortName', {}).get('value') or lic)[:30]}, Wikimedia Commons)")
+            return {"type": "image", "path": out}
+        return None
+
+    def _openverse(self, idx, q):
+        ua = {"User-Agent": env("OPEN_UA", "VBFCVideoBot/1.0 (https://vbfc.org.in; vbfc@vbfc.org.in)")}
+        prm = {"q": q, "license_type": "commercial,modification", "extension": "jpg", "page_size": 20,
+               "category": "photograph", "aspect_ratio": "tall" if self.orient == "v" else "wide", "mature": "false"}
+        r = http("GET", "https://api.openverse.org/v1/images/", params=prm, headers=ua, timeout=40, tries=1)
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        res = [x for x in r.json().get("results", []) if ("ov", x.get("id")) not in self.used
+               and self._fit(x.get("width"), x.get("height")) and self._ok_title(x.get("title", "") + ".jpg")]
+        self.rnd.shuffle(res)
+        for x in res[:4]:
+            out = os.path.join(self.work, f"bg{idx}.jpg")
+            try:
+                self._download(x["url"], out, headers=ua)
+            except Exception:
+                continue
+            if self._reject_img(out):
+                continue
+            self.used.add(("ov", x.get("id")))
+            lic = f"{x.get('license', '')} {x.get('license_version') or ''}".strip().upper()
+            self._credit(f"{(x.get('creator') or 'अज्ञात')[:50]} ({lic}, {x.get('source') or 'Openverse'})")
+            return {"type": "image", "path": out}
+        return None
+
+    def _credit(self, line: str):
+        if line not in self.credits:
+            self.credits.append(line)
+
+    def _reject_img(self, path: str) -> bool:
+        """पहले से लग चुकी या बहुत मिलती-जुलती तस्वीर, या कटी/टूटी फ़ाइल न लें।"""
+        try:
+            data = open(path, "rb").read()
+            fp = self._fp(data)
+            if fp is None and len(data) < 20000:
+                return True
+            if self._dup(fp):
+                return True
+            if fp is not None:
+                self._fps.append(fp)
+            return False
+        except Exception:
+            return True
 
     # ---- Pixabay (मुफ़्त key, फ़ोटो + वीडियो) ----
     def _pixabay(self, idx, scene):
@@ -231,8 +351,8 @@ class Visuals:
             f.write(r.content)
         return {"type": "image", "path": out}
 
-    def _download(self, url, out):
-        r = http("GET", url, timeout=240, stream=False)
+    def _download(self, url, out, headers=None):
+        r = http("GET", url, timeout=240, stream=False, **({"headers": headers} if headers else {}))
         if r.status_code != 200 or len(r.content) < 5000:
             raise RuntimeError(f"डाउनलोड HTTP {r.status_code}")
         with open(out, "wb") as f:

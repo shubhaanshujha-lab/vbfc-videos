@@ -243,4 +243,6 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     except Exception as e:
         log(f"थंबनेल बनाना विफल ({str(e)[:100]}) — वीडियो से फ़्रेम ले रहा हूँ")
         ffmpeg("-ss", "1.2", "-i", final, "-frames:v", "1", "-q:v", "3", thumb)
+    if vis.credits and "फ़ोटो:" not in (script.get("caption") or ""):   # खुले-लाइसेंस की फ़ोटो का श्रेय कैप्शन में
+        script["caption"] = (script.get("caption") or "").rstrip() + "\n\nफ़ोटो: " + "; ".join(vis.credits[:6])
     return {"video": final, "thumb": thumb, "duration": duration(final), "orient": orient}

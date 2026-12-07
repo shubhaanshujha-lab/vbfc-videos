@@ -80,13 +80,18 @@ def bg_slide(p: Painter, style_key: str, orient: str, idx: int, out: str):
     .em{{position:absolute;width:{int(min(W,H)*0.78)}px;height:{int(min(W,H)*0.78)}px;opacity:.09;right:-{int(min(W,H)*0.12)}px;
         bottom:{int(H*0.12) if orient=='v' else 20}px;filter:grayscale(1) brightness(3)}}
     """
-    v = idx % 4   # हर स्लाइड की सजावट अलग: चित्र न हों तो भी वीडियो एक-सा सपाट न लगे
+    v = idx % 8   # हर स्लाइड की सजावट अलग: चित्र न हों तो भी वीडियो एक-सा सपाट न लगे
     m = int(min(W, H))
     extra = {
         0: f".x1{{position:absolute;left:{int(W*0.08)}px;top:{int(H*0.55)}px;width:{int(m*0.5)}px;height:{int(m*0.5)}px;border:{int(m*0.02)}px solid {st['accent']};opacity:.25;border-radius:50%}}",
         1: f".x1{{position:absolute;inset:0;background:repeating-linear-gradient(135deg,rgba(255,255,255,.06) 0 {int(m*0.03)}px,transparent {int(m*0.03)}px {int(m*0.09)}px)}}",
         2: f".x1{{position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.16) {int(m*0.006)}px,transparent {int(m*0.007)}px);background-size:{int(m*0.06)}px {int(m*0.06)}px}}",
         3: f".x1{{position:absolute;left:-{int(W*0.1)}px;bottom:-{int(H*0.06)}px;width:{int(W*1.2)}px;height:{int(H*0.3)}px;background:{st['accent']};opacity:.14;transform:rotate(-8deg)}}",
+        # नए: चमकती रोशनी, कोणीय कट, ग्रिड, लहरें
+        4: f".x1{{position:absolute;inset:0;background:radial-gradient(circle at 20% 15%,{st['accent']}55 0,transparent 45%),radial-gradient(circle at 85% 80%,rgba(255,255,255,.18) 0,transparent 40%)}}",
+        5: f".x1{{position:absolute;inset:0;background:linear-gradient(115deg,transparent 0 55%,rgba(255,255,255,.07) 55% 70%,{st['accent']}22 70% 100%)}}",
+        6: f".x1{{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.06) 2px,transparent 2px),linear-gradient(90deg,rgba(255,255,255,.06) 2px,transparent 2px);background-size:{int(m*0.1)}px {int(m*0.1)}px}}",
+        7: f".x1{{position:absolute;left:-10%;right:-10%;bottom:-{int(H*0.05)}px;height:{int(H*0.42)}px;background:radial-gradient(ellipse at 50% 100%,{st['accent']}66 0,transparent 68%);opacity:.9}}",
     }[v]
     css += extra
     body = f"<div class='bg'><div class='c1'></div><div class='c2'></div><div class='x1'></div><img class='em' src='{EMBLEM}'></div>"
