@@ -24,6 +24,7 @@ class Visuals:
         self._last_ai = 0.0
         self._fps = []        # अब तक की AI तस्वीरों की उँगली-छाप (दोहराव पकड़ने के लिए)
         self.credits = []     # खुले-लाइसेंस वाली फ़ोटो के श्रेय (कैप्शन में जुड़ते हैं)
+        self._dead_prov = set()   # जिन AI सेवाओं ने भुगतान/अनुमति माँगी, उन्हें इस वीडियो में दोबारा न आज़माएँ
         self._open_dead = set()  # जिन खुले स्रोतों ने मना किया, उन्हें इस वीडियो में दोबारा न आज़माएँ
 
     # ---- स्रोतों का क्रम ----
@@ -45,7 +46,7 @@ class Visuals:
     def get(self, idx: int, scene: dict):
         """-> {'type': 'image'|'video'|'none', 'path': ...}"""
         for src in self.order(idx, scene.get("kind", "point")):
-            if src == "ai" and self.ai_fail >= 5:
+            if src == "ai" and (self.ai_fail >= 5 or getattr(self, "_ai_dead", False)):
                 continue
             try:
                 res = self._stock(idx, scene) if src == "stock" else self._ai(idx, scene)
@@ -58,10 +59,8 @@ class Visuals:
                 log(f"दृश्य {idx + 1}: {src} विफल ({str(e)[:140]})")
                 if src == "ai":
                     self.ai_fail += 1
-        if self.pool and self.mode != "slides" and scene.get("kind") != "outro":
-            res = dict(self.rnd.choice(self.pool))  # खाली ग्रेडिएंट से बेहतर: पुरानी तस्वीर, नए ज़ूम के साथ
-            log(f"दृश्य {idx + 1}: नई तस्वीर नहीं मिली, पहले की दोबारा")
-            return res
+        # असंबद्ध पुरानी तस्वीर दोहराने से बेहतर है: विषय के आइकन वाली डिज़ाइन-स्लाइड (वह हमेशा विषय से मेल खाती है)
+        log(f"दृश्य {idx + 1}: मेल खाती तस्वीर नहीं मिली — डिज़ाइन-स्लाइड")
         return {"type": "none", "path": None}
 
     # ---- Pexels ----
@@ -310,27 +309,67 @@ class Visuals:
     def _dup(self, fp) -> bool:
         return fp is not None and any(bin(fp ^ o).count("1") <= 8 for o in self._fps)
 
-    def _ai(self, idx, scene, _try=0):
-        prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
-        if not prompt.strip() or getattr(self, "_ai_dead", False):
-            return None
-        base_prompt = prompt
-        # भारतीय लोग/पहनावा/परिवेश हर तस्वीर में पक्का करने के लिए: दृश्य-वर्णन पहले, फिर भारत-संदर्भ, फिर शैली
-        prompt = f"{prompt.rstrip('. ')}. {looks.india_context(prompt)}, {looks.suffix(self.look)}"
+    # ---- AI तस्वीर: कई सेवाएँ, जो चले वही। क्रम: Cloudflare (मुफ़्त दैनिक सीमा) → Gemini (आपकी मौजूदा key) → Pollinations ----
+    def _providers(self):
+        pr = []
+        if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
+            pr.append("cloudflare")
+        if env("GEMINI_API_KEY") and env("GEMINI_IMAGES", "1") == "1":
+            pr.append("gemini")
+        pr.append("pollinations")
+        return [x for x in pr if x not in self._dead_prov]
+
+    def _cf_bytes(self, prompt, seed):
+        import base64
+        url = (f"https://api.cloudflare.com/client/v4/accounts/{env('CF_ACCOUNT_ID')}/ai/run/"
+               f"{env('CF_IMG_MODEL', '@cf/black-forest-labs/flux-1-schnell')}")
+        r = http("POST", url, headers={"Authorization": "Bearer " + env("CF_API_TOKEN")},
+                 json={"prompt": prompt[:2000], "steps": 6, "seed": seed}, timeout=120, tries=2)
+        if r.status_code in (401, 403, 429) or (r.status_code == 400 and "neurons" in r.text.lower()):
+            self._dead_prov.add("cloudflare")
+            raise RuntimeError(f"Cloudflare HTTP {r.status_code}: {r.text[:140]}")
+        if r.status_code != 200:
+            raise RuntimeError(f"Cloudflare HTTP {r.status_code}: {r.text[:140]}")
+        d = r.json()
+        b64 = ((d.get("result") or {}).get("image")) or d.get("image")
+        if not b64:
+            raise RuntimeError("Cloudflare: तस्वीर नहीं आई")
+        return base64.b64decode(b64)
+
+    def _gemini_bytes(self, prompt, seed):
+        import base64
+        model = env("GEMINI_IMG_MODEL", "gemini-2.5-flash-image")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        body = {"contents": [{"parts": [{"text": "Generate an image: " + prompt}]}],
+                "generationConfig": {"responseModalities": ["IMAGE"],
+                                     "imageConfig": {"aspectRatio": "9:16" if self.orient == "v" else "16:9"}}}
+        r = http("POST", url, headers={"x-goog-api-key": env("GEMINI_API_KEY")}, json=body, timeout=120, tries=2)
+        if r.status_code != 200:
+            if r.status_code in (400, 401, 403, 404, 429):
+                self._dead_prov.add("gemini")
+            raise RuntimeError(f"Gemini HTTP {r.status_code}: {r.text[:160]}")
+        for c in (r.json().get("candidates") or []):
+            for part in ((c.get("content") or {}).get("parts") or []):
+                inl = part.get("inlineData") or part.get("inline_data")
+                if inl and inl.get("data"):
+                    return base64.b64decode(inl["data"])
+        raise RuntimeError("Gemini: तस्वीर नहीं आई")
+
+    def _poll_bytes(self, idx, prompt, _try):
         w, h = (768, 1344) if self.orient == "v" else (1344, 768)
         pkey = env("POLLINATIONS_API_KEY")
         hdr = None
-        if pkey:   # मुफ़्त पंजीकरण की key: तेज़ और बिना 45-सेकंड प्रतीक्षा; key न हो तो पुराना बेनाम तरीक़ा
+        if pkey:
             url = f"{env('POLLINATIONS_KEYED_BASE', 'https://gen.pollinations.ai').rstrip('/')}/image/{urllib.parse.quote(prompt)}"
             hdr = {"Authorization": "Bearer " + pkey}
             wait = 1.0 - (time.time() - self._last_ai)
         else:
             url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
-            wait = 4.0 - (time.time() - self._last_ai)  # मुफ़्त सेवा तेज़ी से अनुरोध करने पर मना कर देती है
+            wait = 4.0 - (time.time() - self._last_ai)
         if wait > 0:
             time.sleep(wait)
         r = None
-        models = [m.strip() for m in env("AI_IMG_MODELS", "flux,").split(",")]  # जैसे "zimage,flux," — आख़िरी ख़ाली = सेवा का डिफ़ॉल्ट
+        models = [m.strip() for m in env("AI_IMG_MODELS", "flux,").split(",")]
         for k, model in enumerate(models):
             prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k + self.seed_off + 7919 * _try,
                    "negative_prompt": looks.negative(self.look)}
@@ -340,21 +379,45 @@ class Visuals:
             self._last_ai = time.time()
             ct = r.headers.get("content-type", "")
             if r.status_code == 200 and ct.startswith("image/") and len(r.content) >= 5000:
-                break
-            if r.status_code in (401, 402, 403) and hdr:     # key में क्रेडिट/अनुमति नहीं: बेनाम तरीक़े से देखें
+                return r.content
+            if r.status_code in (401, 402, 403) and hdr:
                 log(f"Pollinations key से HTTP {r.status_code} — बिना key आज़मा रहा हूँ")
                 hdr = None
                 url = f"{AI_IMG_BASE()}/prompt/{urllib.parse.quote(prompt)}"
                 continue
-            if r.status_code in (401, 402, 403):             # सेवा भुगतान/अनुमति माँग रही है: बाक़ी दृश्यों में समय न गँवाएँ
-                self._ai_dead = True
-                log(f"AI चित्र बंद: Pollinations ने HTTP {r.status_code} दिया (भुगतान/अनुमति) — बाक़ी दृश्य स्टॉक/स्लाइड से बनेंगे")
-                raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")
+            if r.status_code in (401, 402, 403):
+                self._dead_prov.add("pollinations")
+                raise RuntimeError(f"Pollinations HTTP {r.status_code} (भुगतान/अनुमति)")
             time.sleep(5)
-        else:
-            raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")
-        fp = self._fp(r.content)
-        if self._dup(fp):  # पहले जैसी (या सेवा की खाली/एक-सी) तस्वीर: दूसरा कोण और बीज आज़माइए
+        raise RuntimeError(f"Pollinations HTTP {r.status_code if r is not None else '?'}")
+
+    def _ai(self, idx, scene, _try=0):
+        prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
+        if not prompt.strip():
+            return None
+        base_prompt = prompt
+        # दृश्य-वर्णन पहले, फिर छोटा भारत-संदर्भ, फिर शैली
+        prompt = f"{prompt.rstrip('. ')}. {looks.india_context(prompt)}, {looks.suffix(self.look)}"
+        seed = 1000 + idx + self.seed_off + 7919 * _try
+        data, last = None, None
+        for prov in self._providers():
+            try:
+                data = (self._cf_bytes(prompt, seed) if prov == "cloudflare" else
+                        self._gemini_bytes(prompt, seed) if prov == "gemini" else self._poll_bytes(idx, prompt, _try))
+                if data and len(data) >= 5000:
+                    self._last_ok = prov
+                    break
+                data = None
+            except Exception as e:
+                last = e
+                log(f"दृश्य {idx + 1}: AI सेवा {prov} विफल ({str(e)[:170]})")
+        if not data:
+            if not self._providers():
+                self._ai_dead = True
+                log("AI चित्र बंद: कोई सेवा नहीं चली — बाक़ी दृश्य डिज़ाइन-स्लाइड से बनेंगे")
+            raise RuntimeError(f"AI तस्वीर नहीं बनी ({str(last)[:100]})")
+        fp = self._fp(data)
+        if self._dup(fp):  # पहले जैसी तस्वीर: दूसरा कोण और बीज आज़माइए
             if _try < 2:
                 log(f"दृश्य {idx + 1}: AI तस्वीर पिछली जैसी आई — नए कोण/बीज से दोबारा ({_try + 1})")
                 alt = (", seen from a different camera angle with different people and a different place",
@@ -365,7 +428,7 @@ class Visuals:
             self._fps.append(fp)
         out = os.path.join(self.work, f"bg{idx}.jpg")
         with open(out, "wb") as f:
-            f.write(r.content)
+            f.write(data)
         return {"type": "image", "path": out}
 
     def _download(self, url, out, headers=None):
