@@ -325,7 +325,7 @@ class Visuals:
         url = (f"https://api.cloudflare.com/client/v4/accounts/{env('CF_ACCOUNT_ID')}/ai/run/"
                f"{env('CF_IMG_MODEL', '@cf/black-forest-labs/flux-1-schnell')}")
         r = http("POST", url, headers={"Authorization": "Bearer " + env("CF_API_TOKEN")},
-                 json={"prompt": prompt[:2000], "steps": 6, "seed": seed}, timeout=120, tries=2)
+                 json={"prompt": prompt[:2000], "steps": 6}, timeout=120, tries=2)
         if r.status_code in (401, 403, 429) or (r.status_code == 400 and "neurons" in r.text.lower()):
             self._dead_prov.add("cloudflare")
             raise RuntimeError(f"Cloudflare HTTP {r.status_code}: {r.text[:140]}")
@@ -355,7 +355,7 @@ class Visuals:
             if r.status_code == 200:
                 break
             log(f"Gemini key …{key[-4:]}: HTTP {r.status_code} {r.text[:120]}")
-            if r.status_code in (400, 401, 403, 404, 429):    # इस खाते की सीमा/अनुमति ख़त्म: अगला खाता
+            if r.status_code in (400, 401, 402, 403, 404, 429):    # इस खाते की सीमा/अनुमति ख़त्म: अगला खाता
                 self._dead_keys.add(key)
                 continue
             raise RuntimeError(f"Gemini HTTP {r.status_code}")
