@@ -25,3 +25,19 @@ def suffix(look: str) -> str:
 
 def is_real(look: str) -> bool:
     return key(look) == "real"
+
+
+INDIA_CTX = ("authentic Indian scene, Indian people with warm brown skin and black hair, everyday Indian clothing "
+             "(cotton saree or salwar-kurta for women, kurta or shirt with dhoti/trousers and a gamchha for men, school uniforms for students), "
+             "realistic central-India (Chhattisgarh) surroundings: mud-and-tile village houses, sal and mahua trees, red-earth lanes, paddy fields, "
+             "or an ordinary Indian small-town street, government office, clinic or school where the scene needs it")
+NEG_BASE = ("text, letters, words, numbers, signboards, logos, watermark, western people, european or caucasian faces, american suburb, snow, "
+            "skyscraper city, deformed hands, extra fingers, distorted or melted faces, blurry, low quality")
+
+
+def india_context() -> str:
+    return INDIA_CTX
+
+
+def negative(look: str) -> str:
+    return NEG_BASE + (", cartoon, illustration, painting" if is_real(look) else "")

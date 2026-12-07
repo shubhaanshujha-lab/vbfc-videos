@@ -22,6 +22,7 @@ class Visuals:
         self.ai_fail = 0      # लगातार विफलताएँ (सफलता पर शून्य)
         self.pool = []        # अब तक मिली पृष्ठभूमियाँ: कुछ न मिले तो इन्हीं को दोबारा (नए ज़ूम के साथ) बरतना
         self._last_ai = 0.0
+        self._fps = []        # अब तक की AI तस्वीरों की उँगली-छाप (दोहराव पकड़ने के लिए)
 
     # ---- स्रोतों का क्रम ----
     def order(self, idx: int, kind: str) -> list:
@@ -153,11 +154,32 @@ class Visuals:
         return None
 
     # ---- AI तस्वीर ----
-    def _ai(self, idx, scene):
+    @staticmethod
+    def _fp(data: bytes):
+        """तस्वीर की 64-बिट उँगली-छाप (dHash)। PIL न चले तो None।"""
+        try:
+            import io
+            from PIL import Image
+            im = Image.open(io.BytesIO(data)).convert("L").resize((9, 8))
+            px = list(im.getdata())
+            bits = 0
+            for r in range(8):
+                for c in range(8):
+                    bits = (bits << 1) | (1 if px[r * 9 + c] > px[r * 9 + c + 1] else 0)
+            return bits
+        except Exception:
+            return None
+
+    def _dup(self, fp) -> bool:
+        return fp is not None and any(bin(fp ^ o).count("1") <= 5 for o in self._fps)
+
+    def _ai(self, idx, scene, _try=0):
         prompt = scene.get("image_prompt") or ((scene.get("visual_query") or "") + " india")
         if not prompt.strip() or getattr(self, "_ai_dead", False):
             return None
-        prompt += ", " + looks.suffix(self.look)
+        base_prompt = prompt
+        # भारतीय लोग/पहनावा/परिवेश हर तस्वीर में पक्का करने के लिए: दृश्य-वर्णन पहले, फिर भारत-संदर्भ, फिर शैली
+        prompt = f"{prompt.rstrip('. ')}. {looks.india_context()}, {looks.suffix(self.look)}"
         w, h = (768, 1344) if self.orient == "v" else (1344, 768)
         pkey = env("POLLINATIONS_API_KEY")
         hdr = None
@@ -171,8 +193,10 @@ class Visuals:
         if wait > 0:
             time.sleep(wait)
         r = None
-        for k, model in enumerate(("flux", "")):
-            prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k + self.seed_off}
+        models = [m.strip() for m in env("AI_IMG_MODELS", "flux,").split(",")]  # जैसे "zimage,flux," — आख़िरी ख़ाली = सेवा का डिफ़ॉल्ट
+        for k, model in enumerate(models):
+            prm = {"width": w, "height": h, "nologo": "true", "seed": 1000 + idx + 17 * k + self.seed_off + 7919 * _try,
+                   "negative_prompt": looks.negative(self.look)}
             if model:
                 prm["model"] = model
             r = http("GET", url, params=prm, headers=hdr, timeout=150, tries=3) if hdr else http("GET", url, params=prm, timeout=150, tries=3)
@@ -192,6 +216,16 @@ class Visuals:
             time.sleep(5)
         else:
             raise RuntimeError(f"AI तस्वीर HTTP {r.status_code}")
+        fp = self._fp(r.content)
+        if self._dup(fp):  # पहले जैसी (या सेवा की खाली/एक-सी) तस्वीर: दूसरा कोण और बीज आज़माइए
+            if _try < 2:
+                log(f"दृश्य {idx + 1}: AI तस्वीर पिछली जैसी आई — नए कोण/बीज से दोबारा ({_try + 1})")
+                alt = (", seen from a different camera angle with different people and a different place",
+                       ", wide establishing shot of a completely different location")[_try]
+                return self._ai(idx, dict(scene, image_prompt=base_prompt + alt), _try + 1)
+            raise RuntimeError("AI तस्वीर बार-बार पिछली जैसी आई")
+        if fp is not None:
+            self._fps.append(fp)
         out = os.path.join(self.work, f"bg{idx}.jpg")
         with open(out, "wb") as f:
             f.write(r.content)

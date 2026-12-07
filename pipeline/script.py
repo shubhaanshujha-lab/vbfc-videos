@@ -54,8 +54,13 @@ MAKE IT WATCHABLE (this decides whether people watch or scroll away)
   Put the most useful point in the first 3 seconds, not at the end.
 - Give people a reason to FOLLOW: `follow_line` = one short sentence (max 14 words) saying what regular, dependable value this
   channel gives them (for example "हर हफ़्ते सरकारी योजनाओं की सही और जाँची हुई जानकारी, सिर्फ़ यहाँ"). It is spoken just before the follow call.
-- visual_query and image_prompt must be CONCRETE and DIFFERENT in every scene (specific people doing specific
-  things, places, objects), so the video never repeats the same picture.
+- visual_query and image_prompt must be CONCRETE and DIFFERENT in every scene, so the video never repeats the same picture.
+- image_prompt is written for an AI image generator, in English, 30-55 words, in this order: WHO (Indian, age, gender, clothing, e.g. "a middle-aged
+  Indian farmer in a white kurta and gamchha", "two Indian village women in cotton sarees") + DOING what + WHERE (specific Indian setting: village lane,
+  paddy field, anganwadi, health centre, CSC/e-seva counter, school classroom, bus stand, small-town market) + shot and light ("medium shot, soft
+  morning light"). Always make the people and place clearly Indian. Prefer medium or wide shots of people at work or in a group; avoid close-ups of hands
+  and faces. NEVER ask for readable text, signs, logos, ID cards, forms, banknotes, phone screens or maps in the picture (AI draws gibberish): show
+  the situation instead (a family waiting at a hospital counter, not the card itself). Change subject, place, shot size and time of day between scenes.
 STYLE: {tone}
 """
 
@@ -340,7 +345,7 @@ def normalize(raw: dict, job: dict) -> dict:
             "narration": nar,
             "voice_text": _clean(sc.get("voice_text")) if _linfo(lang).get("translit") else "",
             "visual_query": _clean(sc.get("visual_query"))[:60],
-            "image_prompt": _clean(sc.get("image_prompt"))[:300],
+            "image_prompt": _ensure_image_prompt(sc, _clean(sc.get("image_prompt"))[:420]),
         })
     if not scenes:
         raise RuntimeError("स्क्रिप्ट में कोई दृश्य नहीं")
@@ -375,6 +380,19 @@ def _plain(t: str, lang: str) -> str:
     for rx, b in _PLAIN_RE:
         t = rx.sub(b, t)
     return t
+
+
+_IMG_VAR = ["medium shot, soft morning light", "wide shot, afternoon sunlight", "group shot, warm evening light", "medium shot, clear daylight"]
+
+
+def _ensure_image_prompt(sc: dict, ip: str) -> str:
+    """AI ने तस्वीर का वर्णन न दिया या बहुत छोटा दिया तो दृश्य के शीर्षक से एक ठोस भारतीय दृश्य बनाइए (वरना सब तस्वीरें एक-सी निकलती हैं)।"""
+    if len(ip.split()) >= 10:
+        return ip
+    q = _clean(sc.get("visual_query")) or _clean(sc.get("headline"))
+    h = abs(hash(_clean(sc.get("headline")))) % len(_IMG_VAR)
+    base = ip or (f"Indian people in a village or small-town setting, related to: {q}" if q else "Indian villagers talking together outdoors")
+    return f"{base}, {_IMG_VAR[h]}"
 
 
 def _clean_caption(c) -> str:
