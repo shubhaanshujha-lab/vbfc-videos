@@ -24,6 +24,7 @@ class Visuals:
         self._last_ai = 0.0
         self._fps = []        # अब तक की AI तस्वीरों की उँगली-छाप (दोहराव पकड़ने के लिए)
         self.credits = []     # खुले-लाइसेंस वाली फ़ोटो के श्रेय (कैप्शन में जुड़ते हैं)
+        self._dead_keys = set()
         self._dead_prov = set()   # जिन AI सेवाओं ने भुगतान/अनुमति माँगी, उन्हें इस वीडियो में दोबारा न आज़माएँ
         self._open_dead = set()  # जिन खुले स्रोतों ने मना किया, उन्हें इस वीडियो में दोबारा न आज़माएँ
 
@@ -314,7 +315,7 @@ class Visuals:
         pr = []
         if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
             pr.append("cloudflare")
-        if env("GEMINI_API_KEY") and env("GEMINI_IMAGES", "1") == "1":
+        if self._gkeys() and env("GEMINI_IMAGES", "1") == "1":
             pr.append("gemini")
         pr.append("pollinations")
         return [x for x in pr if x not in self._dead_prov]
@@ -336,6 +337,11 @@ class Visuals:
             raise RuntimeError("Cloudflare: तस्वीर नहीं आई")
         return base64.b64decode(b64)
 
+    def _gkeys(self):
+        """GEMINI_IMG_KEYS (अल्पविराम से अलग, कई खातों की) या वरना GEMINI_API_KEY; थक चुकी key छोड़कर।"""
+        ks = [k.strip() for k in (env("GEMINI_IMG_KEYS") or env("GEMINI_API_KEY")).split(",") if k.strip()]
+        return [k for k in ks if k not in self._dead_keys]
+
     def _gemini_bytes(self, prompt, seed):
         import base64
         model = env("GEMINI_IMG_MODEL", "gemini-2.5-flash-image")
@@ -343,11 +349,19 @@ class Visuals:
         body = {"contents": [{"parts": [{"text": "Generate an image: " + prompt}]}],
                 "generationConfig": {"responseModalities": ["IMAGE"],
                                      "imageConfig": {"aspectRatio": "9:16" if self.orient == "v" else "16:9"}}}
-        r = http("POST", url, headers={"x-goog-api-key": env("GEMINI_API_KEY")}, json=body, timeout=120, tries=2)
-        if r.status_code != 200:
-            if r.status_code in (400, 401, 403, 404, 429):
-                self._dead_prov.add("gemini")
-            raise RuntimeError(f"Gemini HTTP {r.status_code}: {r.text[:160]}")
+        r = None
+        for key in self._gkeys():
+            r = http("POST", url, headers={"x-goog-api-key": key}, json=body, timeout=120, tries=2)
+            if r.status_code == 200:
+                break
+            log(f"Gemini key …{key[-4:]}: HTTP {r.status_code} {r.text[:120]}")
+            if r.status_code in (400, 401, 403, 404, 429):    # इस खाते की सीमा/अनुमति ख़त्म: अगला खाता
+                self._dead_keys.add(key)
+                continue
+            raise RuntimeError(f"Gemini HTTP {r.status_code}")
+        if r is None or r.status_code != 200:
+            self._dead_prov.add("gemini")
+            raise RuntimeError(f"Gemini: कोई key नहीं चली (HTTP {r.status_code if r is not None else '-'})")
         for c in (r.json().get("candidates") or []):
             for part in ((c.get("content") or {}).get("parts") or []):
                 inl = part.get("inlineData") or part.get("inline_data")
