@@ -26,7 +26,14 @@ def _voice(lang: str, gender: str, chosen: str = ""):
         g = env("TTS_VOICE_M_" + lang.upper(), g)
     if chosen and chosen.startswith(_lcode(lang)):
         g = chosen  # पैनल में सुनकर चुनी गई Google आवाज़
+    elif not chosen and gender == "female" and not _plain[0]:
+        dv = env("TTS_DEFAULT_FEMALE", "Aoede")   # डिफ़ॉल्ट महिला आवाज़: Aoede (Chirp3-HD); बंद करना हो तो TTS_DEFAULT_FEMALE=none
+        if dv and dv.lower() != "none":
+            g = f"{_lcode(lang)}-Chirp3-HD-{dv}"
     return g, e
+
+
+_plain = [False]   # True: डिफ़ॉल्ट Aoede छोड़कर सामान्य आवाज़ (Aoede उस भाषा में न चले तो)
 
 
 def _lcode(lang: str) -> str:
@@ -60,6 +67,13 @@ def _google(text: str, lang: str, gender: str, out_wav: str, chosen: str = "") -
                 "voice": {"languageCode": _lcode(lang), "name": voice},
                 "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000, "speakingRate": rate}}
         r = http("POST", f"{TTS_BASE()}/v1/text:synthesize", params={"key": key}, json=body, timeout=90)
+        if r.status_code != 200 and not chosen and gender == "female" and "Chirp3-HD" in voice and not _plain[0]:
+            log(f"डिफ़ॉल्ट आवाज़ {voice} नहीं चली (HTTP {r.status_code}) — सामान्य आवाज़ से")
+            _plain[0] = True
+            try:
+                return _google(text, lang, gender, out_wav, chosen)
+            finally:
+                _plain[0] = False
         if r.status_code != 200:
             msg = r.text[:300].replace("\n", " ")
             hint = " (Google Cloud में Text-to-Speech API चालू करें और key पर वही API अनुमति रखें)" if r.status_code in (400, 403) else ""
