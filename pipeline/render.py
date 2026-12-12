@@ -245,4 +245,16 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
         ffmpeg("-ss", "1.2", "-i", final, "-frames:v", "1", "-q:v", "3", thumb)
     if vis.credits and "फ़ोटो:" not in (script.get("caption") or ""):   # खुले-लाइसेंस की फ़ोटो का श्रेय कैप्शन में
         script["caption"] = (script.get("caption") or "").rstrip() + "\n\nफ़ोटो: " + "; ".join(vis.credits[:6])
+    try:   # लंबे वीडियो के लिए YouTube अध्याय (पहला 0:00 पर, हर अध्याय ≥10 सेकंड, कम-से-कम 3)
+        if sum(p["dur"] for p in plan) >= 150:
+            t, ch, last = 0.0, [], -99.0
+            for p in plan:
+                if not ch or t - last >= 10:
+                    ch.append([int(t), (scenes[p["i"]].get("headline") or "")[:60]])
+                    last = t
+                t += p["dur"]
+            if len(ch) >= 3:
+                script.setdefault("seo", {})["chapters"] = ch
+    except Exception as e:
+        log(f"अध्याय-समय नहीं बने ({str(e)[:80]})")
     return {"video": final, "thumb": thumb, "duration": duration(final), "orient": orient}

@@ -61,11 +61,22 @@ MAKE IT WATCHABLE (this decides whether people watch or scroll away)
   morning light"). Always make the people and place clearly Indian. Prefer medium or wide shots of people at work or in a group; avoid close-ups of hands
   and faces. NEVER ask for readable text, signs, logos, ID cards, forms, banknotes, phone screens or maps in the picture (AI draws gibberish): show
   the situation instead (a family waiting at a hospital counter, not the card itself). Change subject, place, shot size and time of day between scenes.
+SEO (so people can FIND the video on YouTube, Google and Instagram search - never at the cost of truth, no clickbait lies):
+- "title": 55-75 characters. The main thing people would type to search (scheme / topic / place / how-to phrase) comes FIRST, then the benefit or hook.
+  Example shape: "आयुष्मान कार्ड कैसे बनवाएँ: 5 आसान स्टेप, घर बैठे जानिए". Add the year only if it matters (2026). No ALL CAPS, no emojis, no "|" spam.
+- "description": 1-2 plain sentences, max 220 characters; the main search phrase must appear in the FIRST sentence; say exactly what the viewer will learn.
+- "seo_keywords": 8-12 search phrases real people type, most specific first, 2-5 words each. Mix {lang_name} and Roman-letter spelling of the same
+  question (e.g. "आयुष्मान कार्ड कैसे बनाएं", "ayushman card kaise banaye", "ayushman bharat 2026"). No duplicates, no unrelated trending words.
+- "hashtags": 3-5 one-word hashtags WITHOUT the # sign (topic, scheme or place, plus one broad one). Hindi words are fine.
+- The caption's first line must also contain the main search phrase.
 STYLE: {tone}
 """
 
 SCHEMA = """{
-  "title": "catchy video title, max 80 chars, {lang_name}",
+  "title": "SEO video title, 55-75 chars, main search phrase first, {lang_name}",
+  "description": "1-2 sentence search description (max 220 chars), main search phrase in the first sentence, {lang_name}",
+  "seo_keywords": ["8-12 search phrases people type ({lang_name} and Roman spelling)"],
+  "hashtags": ["3-5 one-word hashtags without the # sign"],
   "thumb_text": "THUMBNAIL text: 3-5 words only, bold curiosity or benefit phrase (not a full sentence), {lang_name}",
   "follow_line": "one short sentence: the regular value of following this channel, {lang_name}",
   "source": "short label of the official source(s) used, e.g. 'स्रोत: PIB / pmjay.gov.in' - ONLY if SOURCE MATERIAL was given, else empty",
@@ -365,7 +376,8 @@ def normalize(raw: dict, job: dict) -> dict:
     tt = _clean(raw.get("thumb_text"))
     if len(tt.split()) > 6:
         tt = ""
-    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "thumb_text": tt, "scenes": scenes, "source": src}
+    return {"title": title[:95], "caption": _clean_caption(raw.get("caption")) or title, "thumb_text": tt, "scenes": scenes, "source": src,
+            "seo": _seo(raw, title, lang)}
 
 
 _PLAIN = [("तथा", "और"), ("एवं", "और"), ("अथवा", "या"), ("किन्तु", "लेकिन"), ("परन्तु", "लेकिन"), ("अतः", "इसलिए"), ("उक्त", "यह"),
@@ -393,6 +405,36 @@ def _ensure_image_prompt(sc: dict, ip: str) -> str:
     h = abs(hash(_clean(sc.get("headline")))) % len(_IMG_VAR)
     base = ip or (f"Indian people in a village or small-town setting, related to: {q}" if q else "Indian villagers talking together outdoors")
     return f"{base}, {_IMG_VAR[h]}"
+
+
+def _seo(raw: dict, title: str, lang: str) -> dict:
+    """खोज (SEO) के लिए: खोज-शब्द (टैग), हैशटैग और छोटा विवरण। कम या ग़लत आए तो शीर्षक से सुरक्षित विकल्प।"""
+    tags, seen, total = [], set(), 0
+    for t in (raw.get("seo_keywords") or []):
+        t = re.sub(r"[#<>\n,]+", " ", str(t)).strip()
+        t = re.sub(r"\s+", " ", t)[:40]
+        if len(t) < 3 or t.lower() in seen or total + len(t) + 1 > 450:
+            continue
+        seen.add(t.lower()); tags.append(t); total += len(t) + 1
+        if len(tags) >= 12:
+            break
+    if len(tags) < 3:   # शीर्षक के शब्दों से कम-से-कम कुछ खोज-शब्द (देवनागरी की मात्राएँ भी शब्द का हिस्सा हैं)
+        words = [w for w in re.findall(r"[\u0900-\u097F\w]+", title) if len(w) >= 3]
+        for a, b in zip(words, words[1:]):
+            tg = f"{a} {b}"[:40]
+            if tg.lower() not in seen:
+                seen.add(tg.lower()); tags.append(tg)
+            if len(tags) >= 5:
+                break
+    hs = []
+    for h in (raw.get("hashtags") or []):
+        h = re.sub(r"[^\u0900-\u097F\w]", "", str(h).replace("#", ""))[:30]
+        if len(h) >= 2 and h.lower() not in [x.lower() for x in hs]:
+            hs.append(h)
+        if len(hs) >= 5:
+            break
+    lead = _clean(raw.get("description"))[:240]
+    return {"tags": tags, "hashtags": hs, "lead": lead}
 
 
 def _clean_caption(c) -> str:
