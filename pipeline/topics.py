@@ -34,14 +34,18 @@ RULES
   If a fact is not in the sources, the idea must be evergreen ("how to apply / which documents are needed" style) and must not
   quote specific figures. In `prompt`, state clearly what is confirmed by the headline and say "बाक़ी विवरण आधिकारिक स्रोत से मिलाइए".
 - Non-partisan: no party politics, no rumours, no communal/caste content, no crime stories that identify victims or accused.
-- Mix: at least 3 evergreen useful how-to ideas (documents, schemes, scholarships, jobs), at least 2 local Bastar/Chhattisgarh
-  ideas, and the rest from timely trending/news items that suit an NGO channel (skip sports/celebrity gossip unless there is a clear public-benefit angle).
+- Mix (use what the sources allow; a group with no source today is simply skipped). Spread the ideas over DIFFERENT groups, never more than 2 from one group:
+  (a) timely jobs / students (exams, scholarships) / farmers (weather, mandi, schemes) / scam-alert items that have a deadline or a warning;
+  (b) "आज का दिन" or a जयंती/पुण्यतिथि of a Bharat Ratna / Padma awardee (sources of kind संदर्भ-जीवनी or संदर्भ-आज का दिन or आधिकारिक-दिवस) — include at least 1 when such sources exist;
+  (c) 1 moral story for children (source kind कहानी-सूची) when present; (d) 1 positive / women-empowerment / success story from the news items;
+  (e) NGO, health, hygiene, good habits, environment, rural development ideas; (f) 2 evergreen how-tos (documents, schemes); (g) 1 local Bastar/Chhattisgarh idea.
+  Skip sports/celebrity gossip unless there is a clear public-benefit angle.
 - Vary styles. Allowed `style` values: ngo, education, useful, students, youth, jobs, schemes, history. Allowed `fmt`: short, long.
   Every video explains its topic step by step so the viewer fully understands it: `short` ideas are 90-150 s, `long` ideas 180-300 s (use long when the topic has many steps or aspects).
 - Do not repeat or closely paraphrase any recent title. Learn from the performance summary: lean towards what worked, but keep 2 experiments.
 - QUALITY BAR (VBFC videos must be authentic, useful, attractive, and make people follow):
-  * Prefer ideas built on sources marked आधिकारिक-PIB or आधिकारिक-सूची (official government pages): the video writer will read that official
-    page, so these ideas can be accurate. News/trend items only tell what is happening now; their details cannot be verified by the writer.
+  * Prefer ideas built on sources marked आधिकारिक-… (official pages) or संदर्भ-… (Wikipedia reference page): the video writer will read that page,
+    so these ideas can be accurate. News/trend items only tell what is happening now; their details cannot be verified by the writer.
   * Every idea needs a UNIQUE ANGLE, not a generic "what is X" explainer that many channels already made: myth vs fact, the common mistake that
     gets a form rejected, a checklist ("3 दस्तावेज़"), step-by-step on the official portal, a scam warning, or a local Bastar/Chhattisgarh angle.
     Write the angle in `prompt` as "कोण: ...".
@@ -50,6 +54,13 @@ RULES
     Write it in `prompt` as "सीरीज़: ...".
   * `hook`: start by naming WHO it is for in the first words (e.g. "बस्तर के किसान भाइयो", "10वीं पास युवाओ") or open with a myth, a costly
     mistake or a concrete number FROM THE SOURCE. The most useful point must come within 3 seconds.
+- SERIES names in addition to the ones below: "आज का दिन / विभूतियाँ" (biographies, anniversaries), "बच्चों की कहानी" (moral stories), "सेहत और सफ़ाई",
+  "हमारी धरती" (environment), "नारी शक्ति", "प्रेरक सफ़र" (positive/success stories).
+- BIOGRAPHY / आज का दिन: use ONLY the dates, awards and facts given in the source line (तथ्य:) — the writer will also read the linked reference page. Never invent
+  anecdotes, quotes or numbers; if an anecdote is not in the source, do not promise it. Respectful tone. Choose style history (or youth).
+- MORAL STORY: a traditional/public-domain tale (Panchatantra, Jataka, Hitopadesha, Aesop, Akbar-Birbal, Tenali Raman, Premchand). Brief says "अपने शब्दों में सुनाइए",
+  child-friendly, no violence, the moral stated clearly at the end, style education. These are retellings, not news: do not attach dates or figures.
+- POSITIVE NEWS about named private people: use only the positive facts in the headline, add no family/health/caste/political detail, credit the news source in `prompt`.
 - `title`: a promise to the viewer in Hindi, max 70 chars (not clickbait that the video cannot deliver).
 - `hook`: the first spoken line, max 14 words, a question or surprising fact FROM THE SOURCES.
 - `prompt`: 2-5 Hindi sentences = the brief for the video writer: the angle, the confirmed facts, what the viewer should do.
@@ -109,7 +120,7 @@ def fetch_news(q, label, limit=6, days=3):
     return out
 
 
-def gather():
+def gather(recent=None):
     items, notes = [], []
     try:  # आधिकारिक स्रोत पहले: PIB की हिंदी विज्ञप्तियाँ + हमारी आधिकारिक विषय-सूची (हर बार 8 अलग-अलग)
         from .sources import pib_hindi, bank_items
@@ -118,30 +129,29 @@ def gather():
         random.shuffle(b)
         items += b[:8]
     except Exception as e:
-        notes.append(f"आधिकारिक स्रोत नहीं मिले ({str(e)[:80]})")
+        notes.append(f"PIB/सूची नहीं मिली ({str(e)[:60]})")
     try:
         items += fetch_trends()
     except Exception as e:
-        notes.append(f"रुझान नहीं मिले ({str(e)[:80]})")
-    for q, label in QUERIES:
-        try:
-            items += fetch_news(q, label)
-        except Exception as e:
-            notes.append(f"ख़बर '{q}' नहीं मिली ({str(e)[:80]})")
-        time.sleep(1)
-    seen, uniq = set(), []
-    for it in items:  # एक जैसी हेडलाइन हटाइए
-        k = re.sub(r"\W+", "", it["title"].lower())[:60]
-        if k not in seen:
-            seen.add(k)
-            uniq.append(it)
-    off = [i for i in uniq if i["kind"].startswith("आधिकारिक")]
-    rest = [i for i in uniq if not i["kind"].startswith("आधिकारिक")]
-    return (off + rest)[:80], notes
+        notes.append(f"रुझान नहीं मिले ({str(e)[:60]})")
+    health = []
+    try:  # नए समूह: रोज़गार, विद्यार्थी, किसान, ठगी, स्थानीय, NGO/सेहत, प्रेरक, आज का दिन, विभूतियाँ, दिवस, कहानियाँ
+        from . import feeds
+        got, health = feeds.collect(recent)
+        items += got
+        notes.insert(0, feeds.health_note(health))
+    except Exception as e:
+        notes.append(f"नए स्रोत नहीं चले ({str(e)[:60]})")
+    from . import feeds as _f
+    uniq = _f.balance(items)
+    ref = ("आधिकारिक", "संदर्भ", "जीवनी", "कहानी")
+    off = [i for i in uniq if i["kind"].startswith(ref)]
+    rest = [i for i in uniq if not i["kind"].startswith(ref)]
+    return (off + rest)[:120], notes
 
 
 def build_prompt(sources, ctx):
-    lines = [f"[{i}] ({s['kind']}) {s['title']}" + (f" — {s['src']}" if s.get("src") else "") for i, s in enumerate(sources)]
+    lines = [f"[{i}] ({s['kind']}) {s['title']}" + (f" — {s['src']}" if s.get("src") else "") + (f"\n    तथ्य: {s['facts']}" if s.get("facts") else "") for i, s in enumerate(sources)]
     perf = ctx.get("performance") or "अभी कोई आँकड़े नहीं (यह शुरुआत है — अलग-अलग शैलियाँ आज़माइए)।"
     recent = "\n".join("- " + t for t in (ctx.get("recent") or [])[:50]) or "(कोई नहीं)"
     return (f"आज की तारीख़ (IST): {ctx.get('today', '')}\n\nSOURCES (headlines/trends):\n" + ("\n".join(lines) or "(कोई स्रोत नहीं मिला — सिर्फ़ evergreen उपयोगी विषय सुझाइए)")
@@ -174,7 +184,7 @@ def normalize(raw, sources, n):
 
 def make_ideas(ctx):
     n = int(ctx.get("n") or 10)
-    sources, notes = gather()
+    sources, notes = gather(ctx.get("recent"))
     log(f"स्रोत: {len(sources)} शीर्षक" + (" | " + "; ".join(notes) if notes else ""))
     raw = _call_llm(SYSTEM.format(n=n), build_prompt(sources, ctx), ctx.get("model") or "")
     ideas = normalize(raw, sources, n)

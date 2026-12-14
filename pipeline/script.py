@@ -484,9 +484,16 @@ def _add_sources(script: dict, facts: dict) -> None:
     """कैप्शन के अंत में स्रोत-लिंक जोड़ता है (देखने वाला ख़ुद जाँच सके)।"""
     if not facts.get("used"):
         return
-    links = "\n".join(u for u, _ in facts["used"])
-    script["sources"] = [u for u, _ in facts["used"]]
-    script["caption"] = (script.get("caption", "").rstrip() + "\n\nस्रोत (आधिकारिक):\n" + links).strip()
+    from .sources import is_reference
+    off = [u for u, _ in facts["used"] if not is_reference(u)]
+    ref = [u for u, _ in facts["used"] if is_reference(u)]
+    script["sources"] = off + ref
+    cap = script.get("caption", "").rstrip()
+    if off:
+        cap += "\n\nस्रोत (आधिकारिक):\n" + "\n".join(off)
+    if ref:
+        cap += "\n\nसंदर्भ (विकिपीडिया):\n" + "\n".join(ref)
+    script["caption"] = cap.strip()
 
 
 def make_script(job: dict) -> dict:

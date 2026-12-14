@@ -11,6 +11,7 @@ from .common import env, http, log
 
 OFFICIAL = ("gov.in", "nic.in", "cgstate.gov.in", "cg.gov.in", "ac.in", "edu.in", "icar.org.in", "who.int", "un.org",
             "rbi.org.in", "sebi.gov.in", "uidai.gov.in", "isro.gov.in", "digilocker.gov.in")
+REFERENCE = ("wikipedia.org", "wikisource.org")  # संदर्भ-स्रोत (आधिकारिक नहीं): जीवनी/इतिहास के तथ्यों के लिए
 UA = {"User-Agent": "Mozilla/5.0 (compatible; VBFC-facts/1.0)"}
 PIB_HI = lambda: env("PIB_RSS", "https://pib.gov.in/RssMain.aspx?ModId=6&Lang=2&Regid=3")
 
@@ -21,6 +22,29 @@ def is_official(url: str) -> bool:
     except Exception:
         return False
     return urlparse(url).scheme in ("http", "https") and any(h == d or h.endswith("." + d) for d in OFFICIAL)
+
+
+def is_reference(url: str) -> bool:
+    try:
+        h = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return urlparse(url).scheme in ("http", "https") and any(h == d or h.endswith("." + d) for d in REFERENCE)
+
+
+def _wiki_text(url: str, cap: int):
+    """विकिपीडिया का साफ़ पाठ (API से); न मिले तो None।"""
+    from urllib.parse import unquote
+    u = urlparse(url)
+    if "/wiki/" not in u.path:
+        return None
+    title = unquote(u.path.split("/wiki/", 1)[1])
+    r = http("GET", f"https://{u.hostname}/w/api.php", params={"action": "query", "prop": "extracts", "explaintext": 1, "redirects": 1,
+                                                              "titles": title, "format": "json"}, headers=UA, timeout=40, tries=2)
+    pages = (r.json().get("query") or {}).get("pages") or {}
+    txt = next((p.get("extract", "") for p in pages.values()), "")
+    txt = re.sub(r"\n{2,}", "\n", txt or "").strip()
+    return txt[:cap] if len(txt) > 200 else None
 
 
 class _Text(HTMLParser):
@@ -63,6 +87,13 @@ def html_to_text(raw: str, cap: int = 6000) -> str:
 
 
 def fetch_text(url: str, cap: int = 6000) -> str:
+    if is_reference(url):
+        try:
+            t = _wiki_text(url, max(cap, 7000))
+            if t:
+                return t
+        except Exception:
+            pass
     r = http("GET", url, headers=UA, timeout=40, tries=2)
     ct = (r.headers.get("content-type") or "").lower()
     if "pdf" in ct or url.lower().endswith(".pdf"):
@@ -78,8 +109,8 @@ def collect_facts(job: dict) -> dict:
         urls = [u.strip() for u in re.split(r"[\s,]+", urls) if u.strip()]
     used, skipped, parts = [], [], []
     for u in urls[:4]:
-        if not is_official(u):
-            skipped.append((u, "आधिकारिक साइट नहीं"))
+        if not (is_official(u) or is_reference(u)):
+            skipped.append((u, "आधिकारिक/संदर्भ साइट नहीं"))
             continue
         try:
             t = fetch_text(u)
