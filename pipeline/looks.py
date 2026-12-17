@@ -11,6 +11,9 @@ LOOKS = {
     "comic": "comic book illustration, bold ink outlines, halftone shading, dynamic composition, vivid colours",
     "watercolor": "soft watercolour painting, gentle washes of colour, paper texture, hand-painted feel",
     "folk": "Gond tribal folk art of central India, intricate dots and lines filling the shapes, flat bold earthy colours, trees birds and animals motif",
+    "flat2d_vbfc": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
+    "flat2d_4thcolumn": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
+    "flat2d_glovis": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
     "flat": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
 }
 

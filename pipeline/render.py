@@ -7,6 +7,7 @@ from .visuals import Visuals
 from . import usermedia
 from .styles import get_style
 from .langs import info
+from . import flat2d
 
 FPS = 30
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS),
@@ -120,6 +121,9 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     style_key = job.get("style", "ngo")
     st = get_style(style_key)
     orient = "v" if job.get("fmt", "short") == "short" else "h"
+    brand = flat2d.brand_for(job.get("look")) if orient == "v" else None   # फ्लैट 2D एक्सप्लेनर (सिर्फ़ खड़ी वीडियो)
+    if brand:
+        st = dict(st, accent=brand["accent"])
     scenes = script["scenes"]
     n = len(scenes)
     vis = Visuals(job.get("visuals", "mix"), orient, style_key, work, look=job.get("look") or "real")
@@ -141,6 +145,10 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
             vlang = "hi" if info(lang).get("translit") else lang
             d = tts.synth(sc.get("voice_text") or sc["narration"], vlang, gender, wav, job.get("voice_name") or "")
             lead, dur = scene_pad(i, n, d)
+            if brand:   # फ्लैट 2D: पृष्ठभूमि/ओवरले/कैप्शन इंजन खुद बनाता है
+                plan.append(dict(i=i, bg=None, ov=None, caps=[], dur=dur, wav=wav, lead=lead))
+                log(f"दृश्य {i + 1}/{n}: आवाज़ {d:.1f}s, फ्लैट 2D ({brand['key']})")
+                continue
             bg = usermedia.prepare(uassign[i], orient, work, i) if i in uassign else None
             if bg is None:
                 bg = {"type": "none"} if sc.get("noimg") else vis.get(i, sc)
@@ -190,7 +198,13 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     # दृश्य एनकोड (2 साथ में)
     files = [os.path.join(work, f"scene{p['i']}.mp4") for p in plan]
     workers = int(env("RENDER_WORKERS", "2"))
-    with cf.ThreadPoolExecutor(max_workers=workers) as ex:
+    if brand:
+        with flat2d.Renderer(work) as R2:
+            for k, p in enumerate(plan):
+                R2.scene(brand, scenes[p["i"]], p["i"], p["lead"], p["dur"], files[k])
+                log(f"दृश्य {k + 1}/{n} रेंडर हो गया")
+    else:
+      with cf.ThreadPoolExecutor(max_workers=workers) as ex:
         futs = [ex.submit(render_scene, p["i"], n, orient, p["bg"], p["ov"], p["caps"], p["dur"], files[k], logo_path, st["accent"], env("VBFC_TRANSITION", "cut") == "wipe")
                 for k, p in enumerate(plan)]
         for k, f in enumerate(futs):
@@ -233,6 +247,10 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     atomic_mp4(final, mix)
     thumb = os.path.join(out_dir, f"thumb_{job['id']}.jpg")
     try:   # क्लिक खींचने वाला अलग थंबनेल/कवर: पहले दृश्य की पृष्ठभूमि + बड़ा साफ़ शीर्षक
+        if brand:
+            with flat2d.Renderer(work) as R3:
+                R3.scene(brand, scenes[0], 0, plan[0]["lead"], plan[0]["dur"], thumb, still_at=min(2.4, plan[0]["dur"] - 0.3))
+            raise StopIteration
         b0 = plan[0]["bg"]
         src = b0["path"]
         if b0["type"] == "video":
@@ -240,6 +258,8 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
             ffmpeg("-ss", "1", "-i", b0["path"], "-frames:v", "1", "-q:v", "2", src)
         with Painter(work) as P2:
             thumbnail(P2, src, scenes[0], style_key, orient, lang, thumb, title=(script.get("thumb_text") or ""))
+    except StopIteration:
+        pass
     except Exception as e:
         log(f"थंबनेल बनाना विफल ({str(e)[:100]}) — वीडियो से फ़्रेम ले रहा हूँ")
         ffmpeg("-ss", "1.2", "-i", final, "-frames:v", "1", "-q:v", "3", thumb)
