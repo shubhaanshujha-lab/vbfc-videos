@@ -1,0 +1,43 @@
+name: Explainer voice
+
+# explainer/lines.json बदलकर push करने पर हर पंक्ति की आवाज़ बनती है
+# और नतीजा शाखा explainer-voice-out में explainer/out/ में रखा जाता है।
+on:
+  push:
+    branches: [main]
+    paths: ["explainer/lines.json", "explainer/make_voice.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: explainer-voice
+  cancel-in-progress: true
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: ffmpeg और पैकेज
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y ffmpeg
+          pip install requests edge-tts
+      - name: आवाज़ बनाएँ
+        env:
+          GOOGLE_TTS_KEY: ${{ secrets.GOOGLE_TTS_KEY }}
+        run: python explainer/make_voice.py
+      - name: नतीजा शाखा explainer-voice-out में रखें
+        run: |
+          git config user.name "explainer-voice"
+          git config user.email "explainer-voice@users.noreply.github.com"
+          git checkout --orphan explainer-voice-out
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          git add -f explainer/out
+          git commit -m "explainer voice output"
+          git push -f origin explainer-voice-out
