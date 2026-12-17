@@ -26,8 +26,9 @@ def _voice(lang: str, gender: str, chosen: str = ""):
         g = env("TTS_VOICE_M_" + lang.upper(), g)
     if chosen and chosen.startswith(_lcode(lang)):
         g = chosen  # पैनल में सुनकर चुनी गई Google आवाज़
-    elif not chosen and gender == "female" and not _plain[0]:
-        dv = env("TTS_DEFAULT_FEMALE", "Aoede")   # डिफ़ॉल्ट महिला आवाज़: Aoede (Chirp3-HD); बंद करना हो तो TTS_DEFAULT_FEMALE=none
+    elif not chosen and not _plain[0]:
+        # डिफ़ॉल्ट आवाज़ें (Chirp3-HD): महिला Aoede, पुरुष Enceladus; बंद करना हो तो TTS_DEFAULT_FEMALE=none / TTS_DEFAULT_MALE=none
+        dv = env("TTS_DEFAULT_FEMALE", "Aoede") if gender == "female" else env("TTS_DEFAULT_MALE", "Enceladus")
         if dv and dv.lower() != "none":
             g = f"{_lcode(lang)}-Chirp3-HD-{dv}"
     return g, e
@@ -67,7 +68,7 @@ def _google(text: str, lang: str, gender: str, out_wav: str, chosen: str = "") -
                 "voice": {"languageCode": _lcode(lang), "name": voice},
                 "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000, "speakingRate": rate}}
         r = http("POST", f"{TTS_BASE()}/v1/text:synthesize", params={"key": key}, json=body, timeout=90)
-        if r.status_code != 200 and not chosen and gender == "female" and "Chirp3-HD" in voice and not _plain[0]:
+        if r.status_code != 200 and not chosen and "Chirp3-HD" in voice and not _plain[0]:
             log(f"डिफ़ॉल्ट आवाज़ {voice} नहीं चली (HTTP {r.status_code}) — सामान्य आवाज़ से")
             _plain[0] = True
             try:
