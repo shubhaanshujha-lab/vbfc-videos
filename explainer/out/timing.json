@@ -1,0 +1,40 @@
+{
+ "id": "panchayat-kaise-kaam-karti-hai",
+ "lines": [
+  {
+   "i": 0,
+   "file": "line_0.wav",
+   "seconds": 6.627
+  },
+  {
+   "i": 1,
+   "file": "line_1.wav",
+   "seconds": 8.115
+  },
+  {
+   "i": 2,
+   "file": "line_2.wav",
+   "seconds": 7.309
+  },
+  {
+   "i": 3,
+   "file": "line_3.wav",
+   "seconds": 5.015
+  },
+  {
+   "i": 4,
+   "file": "line_4.wav",
+   "seconds": 12.145
+  },
+  {
+   "i": 5,
+   "file": "line_5.wav",
+   "seconds": 4.271
+  },
+  {
+   "i": 6,
+   "file": "line_6.wav",
+   "seconds": 11.153
+  }
+ ]
+}
