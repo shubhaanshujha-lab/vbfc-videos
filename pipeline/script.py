@@ -83,7 +83,8 @@ SCHEMA = """{
   "caption": "social caption: 2-4 short lines + a call to action, {lang_name}, no hashtags",
   "scenes": [
     {
-      "kind": "title | point | stat | quote",
+      "kind": "title | point | stat | quote | myth",
+      "num": "only for the numbered '3 बातें' format: 1, 2 or 3, else omit",
       "headline": "on-screen headline, max 8 words ({lang_name})",
       "bullets": ["0-3 very short on-screen points, max 6 words each"],
       "stat": {"value": "only for kind=stat, e.g. 18 वर्ष", "label": "short label"},
@@ -107,6 +108,12 @@ def build_prompt(job: dict) -> str:
     n_scenes = max(6, min(12 if (job.get("depth") or "full") != "full" else 22, round(tsec / 6))) if fmt == "short" else max(12, min(36, round(tsec / 9)))
     mode = job.get("mode", "topic")
     user = (job.get("prompt") or "").strip()
+    struct = ""
+    _m = re.match(r"^\[\[ढाँचा:(myth|list3)\]\]\s*", user)
+    if _m:
+        struct, user = _m.group(1), user[_m.end():].strip()
+        tsec = min(tsec, 55)   # ये ढाँचे छोटे रील के लिए हैं
+        words = target_words(fmt, tsec, lang)
     if mode == "text":
         user = strip_notes(user) or user
         task = (f"The user supplied the FULL TEXT/STORY below. Turn it into a video script: keep every fact and the "
@@ -126,7 +133,7 @@ def build_prompt(job: dict) -> str:
                       "Describe generic characters and places only; never name any film, studio, actor or brand.")
     if (job.get("lang") or "hi") in ("gon", "hlb", "bhx"):
         kind_hint += " The narration is in a low-resource tribal language: keep it simple and short, prefer well-known words."
-    if (job.get("depth") or "full") == "full" and mode != "text":
+    if (job.get("depth") or "full") == "full" and mode != "text" and not struct:
         kind_hint += (" DEPTH = FULL UNDERSTANDING: after watching this one video the viewer must understand the topic well enough to act on it. "
                       "Cover EVERY important aspect the material or topic needs, in this logical order (skip a part only if it truly does not apply; "
                       "for a non-process topic such as history or awareness use: background -> key points -> why it matters -> what you can do): "
@@ -137,6 +144,19 @@ def build_prompt(job: dict) -> str:
                       "gives it, otherwise say to check the official site; (8) a quick recap of 3 points, one action to take today, and the share line. "
                       "Steps may use 15-25 words. Make the scene headline for steps 'स्टेप 1: ...' style, short. Never skip a step to save time.")
         n_scenes = max(n_scenes, min(24, round(tsec / 6)))
+    if struct == "myth":
+        kind_hint += (" FORMAT = MYTH vs FACT (मिथक बनाम सच). Scene 1 is the hook (kind=title). Then 3 or 4 scenes of kind=myth: "
+                      "`headline` = ONE common wrong belief about the topic, max 10 words, written as people believe it; `bullets` = exactly ONE item, "
+                      "the correct fact, max 12 words; `narration` = 'लोग मानते हैं ... पर सच यह है ...' in 15-25 words. Use only myths and facts you are "
+                      "sure about (from the given material or well-established law/scheme rules); if unsure, leave it out. Then one scene kind=point "
+                      "with the single most useful takeaway and a share/comment call to action.")
+    elif struct == "list3":
+        kind_hint += (" FORMAT = 3 बातें. Scene 1 is the hook (kind=title) that promises exactly three things. Then EXACTLY three scenes "
+                      "kind=point with num=1, 2, 3 in that order: `headline` = the thing in max 5 words, `bullets` = 0-1 short supporting words, "
+                      "`narration` = one idea in 15-22 words starting 'पहली बात', 'दूसरी बात', 'तीसरी बात'. Then one closing scene kind=point (no num) "
+                      "with a 3-point recap in one sentence and a call to action.")
+    if struct:
+        n_scenes = 6
     facts = (job.get("_facts") or {}).get("text")
     if facts:
         kind_hint += (" OFFICIAL SOURCE MATERIAL is given below. Every fact, figure, date, amount, eligibility rule, document name, website "
@@ -346,7 +366,7 @@ def normalize(raw: dict, job: dict) -> dict:
         nar = _plain(_clean(sc.get("narration")), lang)
         if not nar:
             continue
-        kind = sc.get("kind") if sc.get("kind") in ("title", "point", "stat", "quote") else "point"
+        kind = sc.get("kind") if sc.get("kind") in ("title", "point", "stat", "quote", "myth") else "point"
         stat = sc.get("stat") if isinstance(sc.get("stat"), dict) else {}
         scenes.append({
             "kind": kind,
@@ -357,6 +377,7 @@ def normalize(raw: dict, job: dict) -> dict:
             "voice_text": _clean(sc.get("voice_text")) if _linfo(lang).get("translit") else "",
             "visual_query": _clean(sc.get("visual_query"))[:60],
             "image_prompt": _ensure_image_prompt(sc, _clean(sc.get("image_prompt"))[:420]),
+            **({"num": int(sc.get("num"))} if str(sc.get("num") or "").strip() in ("1", "2", "3") else {}),
         })
     if not scenes:
         raise RuntimeError("स्क्रिप्ट में कोई दृश्य नहीं")

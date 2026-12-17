@@ -197,6 +197,7 @@ const shapeS=(m,x,y,s)=>D.art?artG(x,y,s*0.8):`<g transform="translate(${x} ${y}
 const artG=(x,y,k)=>`<g transform="translate(${x} ${y}) scale(${k})"><circle r="168" fill="${C.sand}" opacity="0.6"/>${D.art}</g>`;
 const shape=(m,x,y)=>D.art?artG(x,y,1.2):(MOT[m]||MOT.news)(x,y);
 // ---- दृश्य-निर्माण: हर तत्व [शुरू-सेकंड, प्रभाव, svg] ----
+const NUMB=(n,x,y)=>`<g><circle cx="${x}" cy="${y}" r="58" fill="${C.c1}" ${stroke}/>${T(x,y+26,String(n),76,'#fff')}</g>`;
 function build(){
  const sc=D.sc, els=[], i=D.i, hl=sc.headline||'', bl=(sc.bullets||[]).filter(Boolean).slice(0,3);
  const [L,fs]=fitLines(hl,sc.kind==='title'?96:76,620,sc.kind==='title'?3:2,44);
@@ -215,15 +216,25 @@ function build(){
   const [ll,ls]=fitLines(lb,48,600,2,32);
   els.push([1.1,'rise',LINES(360,690,ll,ls,C.ink,ls*1.2)]);
   els.push([1.6,'pop',shape(m,360,930)]);
- } else if(sc.kind==='quote'){
+  } else if(sc.kind==='myth'){
+  const dv=/[\u0900-\u097F]/.test(hl), LM=dv?'मिथक':'MYTH', LT=dv?'सच':'FACT';
+  const [ml,ms]=fitLines(hl,54,560,3,34), [tl,ts]=fitLines(bl[0]||'',52,560,3,34);
+  const iconX=(cx,cy)=>`<path d="M${cx-17} ${cy-17} L${cx+17} ${cy+17} M${cx+17} ${cy-17} L${cx-17} ${cy+17}" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/>`;
+  const iconOK=(cx,cy)=>`<path d="M${cx-22} ${cy} l16 18 l30 -36" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>`;
+  els.push([0,'pop',`<g><rect x="40" y="130" width="640" height="400" rx="34" fill="#fff" ${stroke}/><path d="M40 164 a34 34 0 0 1 34 -34 H646 a34 34 0 0 1 34 34 V214 H40Z" fill="#C0392B" ${stroke}/>${iconX(110,172)}${T(380,190,LM,48,'#fff')}</g>`]);
+  els.push([0.35,'rise',LINES(360,325,ml,ms,B.title,ms*1.22)]);
+  els.push([2.3,'pop',`<g><rect x="40" y="580" width="640" height="440" rx="34" fill="#fff" ${stroke}/><path d="M40 614 a34 34 0 0 1 34 -34 H646 a34 34 0 0 1 34 34 V664 H40Z" fill="#2E7D4F" ${stroke}/>${iconOK(110,622)}${T(380,640,LT,48,'#fff')}</g>`]);
+  els.push([2.6,'rise',LINES(360,775,tl,ts,B.title,ts*1.22)]);
+} else if(sc.kind==='quote'){
   els.push([0,'fade',T(120,330,'“',300,C.c2)]);
   els.push([0.3,'rise',LINES(360,470,L,Math.min(fs,70),B.title,80)]);
   bl.slice(0,1).forEach(b=>els.push([1.2,'rise',T(360,470+L.length*80+40,'— '+b,40,C.c2,'s')]));
   els.push([1.4,'pop',shape(m,360,900)]);
  } else { // point
   els.push([0,'fade',ground(980)]);
-  els.push([0.1,'rise',LINES(360,200,L,fs,B.title,fs*1.15)]);
-  els.push([0.6,'pop',shape(m,360,560)]);
+  if(sc.num)els.push([0,'pop',NUMB(sc.num,360,150)]);
+  els.push([0.1,'rise',LINES(360,sc.num?290:200,L,fs,B.title,fs*1.15)]);
+  els.push([0.6,'pop',sc.num?shapeS(m,360,680,0.95):shape(m,360,560)]);
   if(!bl.length){els.push([0.8,'rise',person(150,980,C.c3,1.4)]);els.push([1.0,'rise',person(580,980,C.c4,1.4)]);}
   bl.forEach((b,k)=>{const [bb,bs]=fitLines(b,38,560,1,26);els.push([1.5+k*0.9,'pop',pill(360,800+k*88,600,bb[0],[C.c1,C.c2,C.c3][k-3*Math.floor(k/3)],'#fff',bs)])});
  }

@@ -134,6 +134,12 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
                     sc["art"] = a
         except Exception as e:
             log(f"चित्र बनाने में दिक़्क़त ({str(e)[:100]}) — मानक आइकन")
+    if not brand:   # पुराने रेंडरर में "मिथक/सच" दृश्य सामान्य बिंदु-दृश्य बनकर दिखें
+        for _s in script["scenes"]:
+            if _s.get("kind") == "myth":
+                _s["kind"] = "point"
+                _s["bullets"] = ["सच: " + b for b in (_s.get("bullets") or [])][:1]
+                _s["headline"] = "मिथक: " + (_s.get("headline") or "")
     scenes = script["scenes"]
     n = len(scenes)
     vis = Visuals(job.get("visuals", "mix"), orient, style_key, work, look=job.get("look") or "real")
