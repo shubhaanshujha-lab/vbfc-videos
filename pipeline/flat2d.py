@@ -69,13 +69,37 @@ MOTIFS = [
 ]
 
 
+NEW_MOTIFS = [
+    ("space", r"उपग्रह|नासा|अंतरिक्ष|इसरो|चंद्र|रॉकेट|सैटेलाइट|satellite|nasa|space|isro|rocket|moon|orbit"),
+    ("fire", r"आग|विस्फोट|धमाका|जल गय|जली|fire|blast|explosion"),
+    ("vehicle", r"सड़क|हादसा|दुर्घटना|गाड़ी|वाहन|ट्रक|टक्कर|यातायात|बाइक|road|accident|vehicle|traffic|truck"),
+    ("train", r"रेल|ट्रेन|स्टेशन|train|railway"),
+    ("scales", r"न्यायालय|अदालत|कोर्ट|हाईकोर्ट|फ़ैसला|फैसला|जज|सज़ा|सजा|court|judge|verdict"),
+    ("sports", r"क्रिकेट|मैच|खिलाड़ी|ओलंपिक|टूर्नामेंट|ट्रॉफी|cricket|match|sport|player|olympic|trophy"),
+    ("bolt", r"बिजली|ऊर्जा|सोलर|power|electric|energy|solar"),
+    ("temple", r"मंदिर|पूजा|त्योहार|उत्सव|दीपावली|temple|festival|puja"),
+    ("weather", r"बारिश|ठंड|कोहरा|तूफ़ान|तूफान|बाढ़|गर्मी|तापमान|मौसम|rain|storm|flood|weather|cold"),
+    ("water", r"नदी|बांध|पेयजल|तालाब|जलाशय|river|dam|drinking"),
+    ("globe", r"दुनिया|विश्व|अंतरराष्ट्रीय|अंतर्राष्ट्रीय|वैश्विक|पृथ्वी|धरती|globe|world|earth|international|global"),
+    ("calendar", r"तारीख|तिथि|कैलेंडर|date|calendar|schedule"),
+    ("camera", r"तस्वीर|फोटो|फ़ोटो|वीडियो|कैमरा|photo|picture|image|camera|video"),
+]
+
+
 def pick_motif(sc: dict, i: int) -> str:
-    txt = " ".join([sc.get("headline") or "", sc.get("visual_query") or "", " ".join(sc.get("bullets") or []),
+    if sc.get("motif"):
+        return sc["motif"]
+    own = " ".join([sc.get("headline") or "", sc.get("visual_query") or "", " ".join(sc.get("bullets") or []),
                     sc.get("narration") or ""]).lower()
-    for name, rx in MOTIFS:
-        if re.search(rx, txt):
-            return name
-    return ["people", "vote", "doc", "school", "work", "shield"][i % 6]
+    ctx = (sc.get("ctx") or "").lower()
+    # पहले इस दृश्य के अपने शब्द (विशिष्ट विषय पहले), फिर पूरी ख़बर का संदर्भ; कुछ न मिले तो तटस्थ "ख़बर" चित्र
+    for txt in (own, ctx):
+        if not txt:
+            continue
+        for name, rx in NEW_MOTIFS + MOTIFS:
+            if re.search(rx, txt):
+                return name
+    return "news"
 
 
 def split_lines(text: str, per: int = 22, maxlines: int = 2):
@@ -153,7 +177,24 @@ const MOT={
  vote:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-90" y="-20" width="180" height="130" rx="10" fill="${C.c2}" ${stroke}/><rect x="-46" y="-20" width="92" height="14" fill="${C.ink}"/><g transform="translate(0 -70)"><rect x="-34" y="-46" width="68" height="86" fill="#fff" ${stroke}/><path d="M-16 0l12 14 22-30" fill="none" stroke="${C.c1}" stroke-width="10" stroke-linecap="round"/></g></g>`,
  people:(x,y)=>`<g transform="translate(${x} ${y})">${person(-110,70,C.c3,1.5)}${person(0,84,C.c4,1.9)}${person(110,70,C.c1,1.5)}</g>`
 };
-const shape=(m,x,y)=>(MOT[m]||MOT.people)(x,y);
+Object.assign(MOT,{
+ space:(x,y)=>`<g transform="translate(${x} ${y})"><circle r="92" fill="#4A90C8" ${stroke}/><path d="M-58 -26 q18 -36 54 -14 q-8 34 -30 34 q-14 0 -24 -20z" fill="#4E8B52"/><path d="M16 22 q36 -14 48 18 q-34 22 -48 -18z" fill="#4E8B52"/><ellipse rx="150" ry="44" transform="rotate(-24)" fill="none" stroke="${C.ink}" stroke-width="5" stroke-dasharray="14 10"/><g transform="translate(112 -72) rotate(-24)"><rect x="-56" y="-9" width="30" height="18" fill="${C.c2}" ${stroke}/><rect x="26" y="-9" width="30" height="18" fill="${C.c2}" ${stroke}/><rect x="-20" y="-16" width="40" height="32" rx="6" fill="${C.gold}" ${stroke}/></g></g>`,
+ globe:(x,y)=>`<g transform="translate(${x} ${y})"><circle r="104" fill="#4A90C8" ${stroke}/><ellipse rx="44" ry="104" fill="none" stroke="${C.ink}" stroke-width="5"/><path d="M-104 0 H104 M-90 -52 H90 M-90 52 H90" stroke="${C.ink}" stroke-width="5" fill="none"/></g>`,
+ camera:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-120" y="-70" width="240" height="160" rx="22" fill="${C.ink}"/><rect x="-50" y="-96" width="100" height="40" rx="10" fill="${C.ink}"/><circle cy="10" r="58" fill="#fff" ${stroke}/><circle cy="10" r="34" fill="#4A90C8" ${stroke}/><circle cx="86" cy="-44" r="10" fill="${C.gold}"/></g>`,
+ calendar:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-110" y="-100" width="220" height="210" rx="18" fill="#fff" ${stroke}/><rect x="-110" y="-100" width="220" height="56" rx="18" fill="${C.c1}" ${stroke}/>${[-60,0,60].map(a=>[-10,40,90].map(b=>`<rect x="${a-18}" y="${b-8}" width="36" height="28" rx="6" fill="${C.sand}"/>`).join('')).join('')}</g>`,
+ weather:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M-90 20 q-40 0 -40 -36 q0 -36 44 -34 q14 -50 72 -40 q54 8 52 52 q50 -4 50 36 q0 22 -30 22 Z" fill="#fff" ${stroke}/>${[-60,-10,40].map(a=>`<path d="M${a} 50 l-12 40" stroke="#4A90C8" stroke-width="10" stroke-linecap="round"/>`).join('')}</g>`,
+ fire:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M0 -120 C30 -70 90 -40 80 30 C74 90 30 118 0 118 C-40 118 -86 84 -80 28 C-76 -10 -50 -20 -44 -56 C-20 -40 -10 -80 0 -120Z" fill="${C.c1}" ${stroke}/><path d="M0 -10 C20 20 50 30 40 66 C34 90 14 100 0 100 C-22 100 -44 84 -40 60 C-36 36 -10 30 0 -10Z" fill="${C.gold}"/></g>`,
+ vehicle:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M-130 30 V-10 L-90 -20 L-60 -70 H50 L90 -20 L130 -8 V30Z" fill="${C.c2}" ${stroke}/><path d="M-50 -54 H-6 V-20 H-76Z M6 -54 H42 L66 -20 H6Z" fill="#fff" ${stroke}/><circle cx="-76" cy="34" r="26" fill="${C.ink}"/><circle cx="76" cy="34" r="26" fill="${C.ink}"/><circle cx="-76" cy="34" r="10" fill="#fff"/><circle cx="76" cy="34" r="10" fill="#fff"/></g>`,
+ train:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-90" y="-110" width="180" height="190" rx="26" fill="${C.c1}" ${stroke}/><rect x="-62" y="-84" width="124" height="70" rx="10" fill="#fff" ${stroke}/><circle cx="-44" cy="40" r="12" fill="${C.gold}"/><circle cx="44" cy="40" r="12" fill="${C.gold}"/><path d="M-70 110 L-100 140 M70 110 L100 140" stroke="${C.ink}" stroke-width="10"/></g>`,
+ scales:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-8" y="-100" width="16" height="190" fill="${C.ink}"/><rect x="-60" y="84" width="120" height="22" rx="8" fill="${C.ink}"/><rect x="-120" y="-96" width="240" height="14" rx="7" fill="${C.ink}"/>${[-120,120].map(a=>`<path d="M${a} -88 L${a-44} 0 H${a+44}Z" fill="none" stroke="${C.ink}" stroke-width="5"/><path d="M${a-54} 0 H${a+54} q0 44 -54 44 q-54 0 -54 -44Z" fill="${C.gold}" ${stroke}/>`).join('')}</g>`,
+ sports:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M-70 -100 H70 V-30 Q70 40 0 50 Q-70 40 -70 -30Z" fill="${C.gold}" ${stroke}/><path d="M-70 -80 H-110 Q-110 -20 -64 -10 M70 -80 H110 Q110 -20 64 -10" fill="none" stroke="${C.ink}" stroke-width="9"/><rect x="-12" y="50" width="24" height="40" fill="${C.gold}" ${stroke}/><rect x="-60" y="90" width="120" height="26" rx="8" fill="${C.c1}" ${stroke}/></g>`,
+ bolt:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M20 -124 L-70 16 H-8 L-30 124 L76 -26 H8Z" fill="${C.gold}" ${stroke}/></g>`,
+ temple:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-100" y="20" width="200" height="90" fill="${C.sand}" ${stroke}/><path d="M-70 20 Q-70 -70 0 -110 Q70 -70 70 20Z" fill="${C.c2}" ${stroke}/><rect x="-4" y="-150" width="8" height="46" fill="${C.ink}"/><path d="M4 -150 L44 -138 L4 -126Z" fill="${C.c1}"/><path d="M-22 110 V64 Q0 40 22 64 V110Z" fill="${C.ink}"/></g>`,
+ water:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M0 -124 C50 -50 96 -10 96 44 C96 96 54 124 0 124 C-54 124 -96 96 -96 44 C-96 -10 -50 -50 0 -124Z" fill="#4A90C8" ${stroke}/><path d="M-50 40 Q-50 80 -10 90" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/></g>`,
+ news:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-120" y="-100" width="240" height="200" rx="14" fill="#fff" ${stroke}/><rect x="-96" y="-78" width="192" height="44" rx="6" fill="${C.c1}"/>${[-6,22,50].map(v=>`<rect x="-96" y="${v}" width="110" height="10" rx="5" fill="${C.sand}"/>`).join('')}<rect x="30" y="-6" width="66" height="66" rx="8" fill="${C.c2}" ${stroke}/></g>`
+});
+const shapeS=(m,x,y,s)=>`<g transform="translate(${x} ${y}) scale(${s})">${(MOT[m]||MOT.news)(0,0)}</g>`;
+const shape=(m,x,y)=>(MOT[m]||MOT.news)(x,y);
 // ---- दृश्य-निर्माण: हर तत्व [शुरू-सेकंड, प्रभाव, svg] ----
 function build(){
  const sc=D.sc, els=[], i=D.i, hl=sc.headline||'', bl=(sc.bullets||[]).filter(Boolean).slice(0,3);
@@ -161,13 +202,10 @@ function build(){
  const m=D.motif;
  if(sc.kind==='outro'){return {els:[], outro:true}}
  if(sc.kind==='title'){
-  els.push([0,'fade',ground(900)]);
-  els.push([0.1,'rise',tree(90,900,1.1)]);els.push([0.2,'pop',hut(600,900,1.3,C.c1)]);
-  els.push([0.3,'rise',LINES(360,250,L,fs,B.title,fs*1.15)]);
-  els.push([0.9,'pop',shape(m,360,640)]);
-  els.push([0.5,'rise',person(190,900,C.c3,1.7)]);els.push([0.7,'rise',person(520,900,C.c4,1.5)]);
-  if(bl[0])els.push([1.6,'pop',pill(360,1000,560,bl[0],C.c2,'#fff',34)]);
-  els.push([1.4,'pop',`<g>${coin(610,470,44,'?')}</g>`,1]);
+  els.push([0,'fade',ground(1000)]);
+  els.push([0.15,'rise',LINES(360,250,L,fs,B.title,fs*1.15)]);
+  els.push([0.7,'pop',shapeS(m,360,640+(L.length>2?60:0),1.55)]);
+  if(bl[0])els.push([1.5,'pop',pill(360,1010,560,bl[0],C.c2,'#fff',34)]);
  } else if(sc.kind==='stat'){
   const v=(sc.stat&&sc.stat.value)||hl, lb=(sc.stat&&sc.stat.label)||'';
   els.push([0,'fade',T(360,190,hl&&sc.stat?hl:'',54,B.title)]);
