@@ -18,7 +18,7 @@ BRANDS = {
         "name": "VBFC WELFARE FOUNDATION", "tag": "Seva · Shiksha · Samriddhi",
         "full": "Viksit Bharat Fourth Column Welfare Foundation", "line": "सेवा · शिक्षा · समृद्धि",
         "foot": "VBFC Welfare Foundation · www.vbfc.org.in", "site": "www.vbfc.org.in", "follow": "फ़ॉलो करें · @vbfc.org.in",
-        "logo": "emblem.png", "mono": "VB",
+        "logo": "brands/vbfc.png", "mono": "VB",
         "bg": "#F3E9D8", "dot": "#E3D3B8", "bar": "#1F3D26", "accent": "#D9A441", "title": "#1F4D2B", "sub": "#8a6a1f",
         "c1": "#2F5D3A", "c2": "#B8553A", "c3": "#3E6A8A", "c4": "#C9607A", "endbg": "#1F3D26",
         "endline": "Empowering People | Strengthening Communities",
