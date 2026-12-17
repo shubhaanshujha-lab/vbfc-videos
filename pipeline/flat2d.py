@@ -193,8 +193,9 @@ Object.assign(MOT,{
  water:(x,y)=>`<g transform="translate(${x} ${y})"><path d="M0 -124 C50 -50 96 -10 96 44 C96 96 54 124 0 124 C-54 124 -96 96 -96 44 C-96 -10 -50 -50 0 -124Z" fill="#4A90C8" ${stroke}/><path d="M-50 40 Q-50 80 -10 90" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round"/></g>`,
  news:(x,y)=>`<g transform="translate(${x} ${y})"><rect x="-120" y="-100" width="240" height="200" rx="14" fill="#fff" ${stroke}/><rect x="-96" y="-78" width="192" height="44" rx="6" fill="${C.c1}"/>${[-6,22,50].map(v=>`<rect x="-96" y="${v}" width="110" height="10" rx="5" fill="${C.sand}"/>`).join('')}<rect x="30" y="-6" width="66" height="66" rx="8" fill="${C.c2}" ${stroke}/></g>`
 });
-const shapeS=(m,x,y,s)=>`<g transform="translate(${x} ${y}) scale(${s})">${(MOT[m]||MOT.news)(0,0)}</g>`;
-const shape=(m,x,y)=>(MOT[m]||MOT.news)(x,y);
+const shapeS=(m,x,y,s)=>D.art?artG(x,y,s*0.8):`<g transform="translate(${x} ${y}) scale(${s})">${(MOT[m]||MOT.news)(0,0)}</g>`;
+const artG=(x,y,k)=>`<g transform="translate(${x} ${y}) scale(${k})"><circle r="168" fill="${C.sand}" opacity="0.6"/>${D.art}</g>`;
+const shape=(m,x,y)=>D.art?artG(x,y,1.2):(MOT[m]||MOT.news)(x,y);
 // ---- दृश्य-निर्माण: हर तत्व [शुरू-सेकंड, प्रभाव, svg] ----
 function build(){
  const sc=D.sc, els=[], i=D.i, hl=sc.headline||'', bl=(sc.bullets||[]).filter(Boolean).slice(0,3);
@@ -303,7 +304,7 @@ class Renderer:
 
     def scene(self, brand: dict, sc: dict, i: int, lead: float, dur: float, out: str, still_at=None) -> None:
         """दृश्य sc का मौन वीडियो out (mp4) में; still_at=सेकंड हो तो सिर्फ़ उस पल का JPEG out में।"""
-        data = {"sc": sc, "i": i, "dur": dur, "motif": pick_motif(sc, i),
+        data = {"sc": sc, "i": i, "dur": dur, "motif": pick_motif(sc, i), "art": sc.get("art"),
                 "caps": [[round(t, 3), ln] for t, ln in caption_pages(sc.get("narration") or "", lead, dur)]}
         hp = os.path.join(self.work, f"f2d_{i}.html")
         _html(brand, data, hp, _logo_url(brand))

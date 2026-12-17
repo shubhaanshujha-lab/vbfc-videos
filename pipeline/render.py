@@ -7,7 +7,7 @@ from .visuals import Visuals
 from . import usermedia
 from .styles import get_style
 from .langs import info
-from . import flat2d
+from . import flat2d, illustrate
 
 FPS = 30
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS),
@@ -124,6 +124,16 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     brand = flat2d.brand_for(job.get("look")) if orient == "v" else None   # फ्लैट 2D एक्सप्लेनर (सिर्फ़ खड़ी वीडियो)
     if brand:
         st = dict(st, accent=brand["accent"])
+        # स्क्रिप्ट की हर पंक्ति के अर्थ से मेल खाता चित्र (AI से; कुंजी न हो तो मानक आइकन)
+        try:
+            _art = illustrate.scene_art(
+                [{"text": "" if sc.get("kind") == "outro" else " — ".join(x for x in [sc.get("headline"), " ; ".join(sc.get("bullets") or []), sc.get("narration")] if x)}
+                 for sc in script["scenes"]], str(job.get("title") or (script["scenes"][0].get("headline") if script.get("scenes") else "")), log)
+            for sc, a in zip(script["scenes"], _art):
+                if a:
+                    sc["art"] = a
+        except Exception as e:
+            log(f"चित्र बनाने में दिक़्क़त ({str(e)[:100]}) — मानक आइकन")
     scenes = script["scenes"]
     n = len(scenes)
     vis = Visuals(job.get("visuals", "mix"), orient, style_key, work, look=job.get("look") or "real")
