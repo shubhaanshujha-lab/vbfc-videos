@@ -3,7 +3,7 @@
 import os, random, re, time, urllib.parse
 from .common import env, http, log, ffmpeg
 from .styles import get_style
-from . import looks
+from . import looks, imgguard
 
 PEXELS_BASE = lambda: env("PEXELS_BASE", "https://api.pexels.com").rstrip("/")
 PIXABAY_BASE = lambda: env("PIXABAY_BASE", "https://pixabay.com").rstrip("/")
@@ -27,6 +27,7 @@ class Visuals:
         self._dead_keys = set()
         self._dead_prov = set()   # जिन AI सेवाओं ने भुगतान/अनुमति माँगी, उन्हें इस वीडियो में दोबारा न आज़माएँ
         self._open_dead = set()  # जिन खुले स्रोतों ने मना किया, उन्हें इस वीडियो में दोबारा न आज़माएँ
+        imgguard.reset()
 
     # ---- स्रोतों का क्रम ----
     def order(self, idx: int, kind: str) -> list:
@@ -414,10 +415,28 @@ class Visuals:
         prompt = f"{prompt.rstrip('. ')}. {looks.india_context(prompt)}, {looks.suffix(self.look)}"
         seed = 1000 + idx + self.seed_off + 7919 * _try
         data, last = None, None
+        w, h = (720, 1280) if self.orient == "v" else (1280, 720)
         for prov in self._providers():
             try:
-                data = (self._cf_bytes(prompt, seed) if prov == "cloudflare" else
-                        self._gemini_bytes(prompt, seed) if prov == "gemini" else self._poll_bytes(idx, prompt, _try))
+                if prov == "cloudflare":
+                    # imgguard: FLUX.2 klein + बनावट के नियम + हर चित्र की मुफ़्त जाँच (कटे सिर/गलत अंग/लिखावट) + दोबारा
+                    g = imgguard.make(f"{base_prompt.rstrip('. ')}. {looks.india_context(base_prompt)}", looks.LOOKS[self.look],
+                                      seed, w, h, log)
+                    if "cf" in imgguard._DEAD:
+                        self._dead_prov.add("cloudflare")
+                    data = g["data"] or None
+                    if data is None and g["tries"] and not ("cf" in imgguard._DEAD):
+                        # जाँच में बार-बार खारिज: बिना जाँच वाली दूसरी सेवा पर न जाएँ — डिज़ाइन-स्लाइड बेहतर
+                        last = RuntimeError("AI चित्र जाँच में खारिज: " + g["why"])
+                        break
+                else:
+                    data = (self._gemini_bytes(prompt, seed) if prov == "gemini" else self._poll_bytes(idx, prompt, _try))
+                    if data and len(data) >= 5000:
+                        ok, why = imgguard.check(data, log)
+                        if ok is False:
+                            log(f"दृश्य {idx + 1}: {prov} का चित्र जाँच में खारिज — {why}")
+                            data = None
+                            continue
                 if data and len(data) >= 5000:
                     self._last_ok = prov
                     break

@@ -1,0 +1,238 @@
+"""AI चित्र-रक्षक (तीनों वीडियो-मेकर में एक-सी फ़ाइल: gv-studio-worker, newsbot-videos, vbfc-videos)।
+
+मक़सद: कटे सिर, गलत/ज़्यादा अंग, पिघले चेहरे और बेमतलब लिखावट वाले AI चित्र वीडियो में न जाएँ।
+सब मुफ़्त (Cloudflare Workers AI की रोज़ की 10,000 neurons सीमा के भीतर):
+
+  1. बेहतर मॉडल: FLUX.2 klein 4B (खड़ा 720x1280, ~104 neurons) — न चले तो पुराना FLUX-1 schnell।
+  2. बनावट के नियम: एक-दो मुख्य लोग, पूरे फ़्रेम में, अलग-अलग; पीछे के लोग कम और दूर; हर सतह सादी, कोई लिखावट नहीं।
+  3. हर चित्र की जाँच: Mistral Small 3.1 (दृष्टि मॉडल, ~28 neurons) हर व्यक्ति का सिर/शरीर और लिखावट देखता है।
+     (न चले तो Gemma 4; GEMINI_API_KEY हो तो Gemini भी।)
+  4. खराब निकले तो नए बीज से दोबारा; फिर "बिना लोगों वाला" रूप (सिर्फ़ जगह और वस्तुएँ); फिर भी खराब तो
+     कोई चित्र नहीं — बुलाने वाला अपना सुरक्षित विकल्प (ब्रांड रंग / डिज़ाइन-स्लाइड) लगाता है।
+  5. सीमा ख़त्म (429) हो तो इस वीडियो में दोबारा नहीं बुलाता — बेकार खर्च नहीं।
+
+बदलने लायक (env): IMG_MODEL, IMG_TRIES (कुल कोशिशें, डिफ़ॉल्ट 3), IMG_QA=0 (जाँच बंद), IMG_QA_MODEL।
+"""
+import base64, io, json, os, re, time
+
+import requests
+
+KLEIN = "@cf/black-forest-labs/flux-2-klein-4b"
+SCHNELL = "@cf/black-forest-labs/flux-1-schnell"
+QA_MODELS = ["@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/google/gemma-4-26b-a4b-it"]
+
+# FLUX "no X" लिखने पर अक्सर X ही बना देता है, इसलिए नियम सकारात्मक भाषा में
+RULE_PEOPLE = ("Composition: one or two main people only, each fully inside the frame from head to toe or from the waist up, "
+               "clearly separated from each other, natural correct anatomy with one head, two arms and two hands; "
+               "any background people are few, small and far away; all walls, boards, screens, clothes and signs are "
+               "completely plain and blank; vertical frame")
+RULE_NOPEOPLE = ("Show this idea only through the place, objects and nature, an empty scene without any people or animals; "
+                 "all walls, boards, screens and signs are completely plain and blank; vertical frame")
+
+QA_PROMPT = """You are a strict quality inspector for AI-generated pictures used in a professional news video.
+First, list EVERY person or character you can see (also small ones in the background), one by one. For each person say:
+"head": "ok" if one complete head with a face (or back of the head) sits on the neck; "missing" if the body has no head or the head is replaced by background; "cut" if the head is cut off only by the picture edge; "deformed" if the head or face is broken, melted, doubled or monstrous.
+"body": "ok", or "wrong" if arms/legs are missing, extra, fused, bent impossibly, or the body merges into another person or object.
+Then report whether any writing is visible: "none", "tiny" (only tiny unreadable marks) or "visible" (letters, words, numbers, signboards, logos, fake writing).
+Reply ONLY with JSON: {"persons":[{"where":"left","head":"ok","body":"ok"}],"text":"none","other_glitch":false,"problems":""}"""
+
+_DEAD = set()        # इस वीडियो में जो सेवा सीमा/अनुमति से रुक गई
+STATS = {"made": 0, "rejected": 0, "unchecked": 0, "failed": 0}
+
+
+def env(k, d=""):
+    return (os.environ.get(k) or d).strip()
+
+
+def cf_ok() -> bool:
+    return bool(env("CF_ACCOUNT_ID") and env("CF_API_TOKEN")) and "cf" not in _DEAD
+
+
+def _limit(r) -> bool:
+    t = (r.text or "").lower()
+    return r.status_code in (401, 403, 429) or "neurons" in t or "daily free allocation" in t
+
+
+def _cf(model: str, json_body=None, files=None, timeout=150):
+    url = f"https://api.cloudflare.com/client/v4/accounts/{env('CF_ACCOUNT_ID')}/ai/run/{model}"
+    r = requests.post(url, headers={"Authorization": "Bearer " + env("CF_API_TOKEN")}, json=json_body, files=files, timeout=timeout)
+    if r.status_code != 200:
+        if _limit(r):
+            _DEAD.add("cf")
+        raise RuntimeError(f"{model.split('/')[-1]} HTTP {r.status_code}: {r.text[:160]}")
+    j = r.json()
+    return j.get("result") if isinstance(j.get("result"), dict) else j
+
+
+# ------------------------------------------------------------------ चित्र बनाना
+def _valid(data: bytes) -> bool:
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        return min(im.size) >= 256
+    except Exception:
+        return False
+
+
+def generate(prompt: str, seed: int, w: int = 720, h: int = 1280, log=print) -> bytes:
+    """klein (खड़ा चित्र) → schnell (चौकोर)। न बने तो b""।"""
+    if not cf_ok():
+        return b""
+    order = [env("IMG_MODEL", KLEIN)]
+    if SCHNELL not in order:
+        order.append(SCHNELL)
+    for m in order:
+        try:
+            if "flux-2" in m:
+                res = _cf(m, files={"prompt": (None, prompt[:2000]), "width": (None, str(w)), "height": (None, str(h)),
+                                    "seed": (None, str(int(seed) % 2_000_000_000))})
+            else:
+                res = _cf(m, json_body={"prompt": prompt[:2000], "steps": 6})
+            b64 = (res or {}).get("image")
+            data = base64.b64decode(b64) if b64 else b""
+            if _valid(data):
+                return data
+            log(f"चित्र: {m.split('/')[-1]} से खाली जवाब")
+        except Exception as e:
+            log(f"चित्र: {str(e)[:220]}")
+            if "cf" in _DEAD:
+                log("चित्र: Cloudflare की आज की मुफ़्त सीमा/अनुमति ख़त्म — इस वीडियो में AI चित्र नहीं")
+                return b""
+    return b""
+
+
+# ------------------------------------------------------------------ जाँच
+def _small_b64(data: bytes, side=768) -> str:
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im.thumbnail((side, side))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=88)
+    return base64.b64encode(b.getvalue()).decode()
+
+
+def _json(txt) -> dict:
+    if isinstance(txt, dict):
+        return txt
+    txt = re.sub(r"```(?:json)?", "", str(txt or ""))
+    a, b = txt.find("{"), txt.rfind("}")
+    try:
+        return json.loads(txt[a:b + 1]) if 0 <= a < b else {}
+    except Exception:
+        return {}
+
+
+def verdict(j: dict):
+    """जाँच का JSON → (ठीक है?, कारण)। समझ न आए तो (None, ...)।"""
+    if not isinstance(j, dict) or ("persons" not in j and "text" not in j):
+        return None, "जाँच का जवाब समझ नहीं आया"
+    why = []
+    for p in (j.get("persons") or []):
+        if not isinstance(p, dict):
+            continue
+        hd, bd = str(p.get("head", "ok")).lower(), str(p.get("body", "ok")).lower()
+        where = str(p.get("where") or "")[:30]
+        if hd in ("missing", "deformed"):
+            why.append(f"सिर {'नहीं' if hd == 'missing' else 'बिगड़ा'} ({where})")
+        if bd == "wrong":
+            why.append(f"अंग गलत ({where})")
+    if str(j.get("text", "none")).lower() == "visible":
+        why.append("लिखावट दिख रही है")
+    if j.get("other_glitch") in (True, "true", "yes"):
+        why.append("और गड़बड़: " + str(j.get("problems") or "")[:80])
+    return (not why), "; ".join(why)
+
+
+def _gemini(data: bytes):
+    key = env("GEMINI_API_KEY").split(",")[0].strip()
+    if not key or "gemini" in _DEAD:
+        return None
+    for m in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        try:
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                              headers={"x-goog-api-key": key}, timeout=90,
+                              json={"contents": [{"parts": [{"text": QA_PROMPT},
+                                                            {"inline_data": {"mime_type": "image/jpeg", "data": _small_b64(data)}}]}],
+                                    "generationConfig": {"temperature": 0}})
+            if r.status_code == 200:
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            if r.status_code in (401, 403, 429):
+                _DEAD.add("gemini")
+                return None
+        except Exception:
+            continue
+    return None
+
+
+def check(data: bytes, log=print):
+    """→ (ठीक है? True/False, या None = जाँच हो ही नहीं सकी; कारण)"""
+    if env("IMG_QA", "1") == "0":
+        return None, "जाँच बंद"
+    models = [env("IMG_QA_MODEL")] if env("IMG_QA_MODEL") else []
+    models += [m for m in QA_MODELS if m not in models]
+    for m in models:
+        if not cf_ok():
+            break
+        try:
+            res = _cf(m, json_body={"messages": [{"role": "user", "content": [
+                {"type": "text", "text": QA_PROMPT},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + _small_b64(data)}}]}],
+                "max_tokens": 1200, "temperature": 0}, timeout=90)
+            out = res.get("response")
+            if out is None and res.get("choices"):
+                out = (res["choices"][0].get("message") or {}).get("content")
+            ok, why = verdict(_json(out))
+            if ok is not None:
+                return ok, why
+        except Exception as e:
+            log(f"जाँच: {str(e)[:160]}")
+    g = _gemini(data)
+    if g:
+        ok, why = verdict(_json(g))
+        if ok is not None:
+            return ok, why
+    return None, "जाँच-मॉडल उपलब्ध नहीं"
+
+
+# ------------------------------------------------------------------ पूरा क्रम
+def make(scene: str, style: str, seed: int, w: int = 720, h: int = 1280, log=print, allow_people: bool = True) -> dict:
+    """scene = दृश्य का अंग्रेज़ी विवरण, style = शैली के शब्द।
+    → {"data": bytes या b"", "ok": bool, "checked": bool, "tries": n, "why": "..."}"""
+    tries = max(1, int(env("IMG_TRIES", "3") or 3))
+    scene = scene.strip().rstrip(". ")
+    plans = []
+    for k in range(tries):
+        last = (k == tries - 1 and tries > 1) or not allow_people
+        rule = RULE_NOPEOPLE if last else RULE_PEOPLE
+        plans.append((f"{scene}. {style}. {rule}", seed + 7919 * k, last))
+    why = ""
+    for k, (prompt, sd, nopeople) in enumerate(plans):
+        data = generate(prompt, sd, w, h, log)
+        if not data:
+            break
+        ok, why = check(data, log)
+        if ok is None:
+            STATS["unchecked"] += 1
+            STATS["made"] += 1
+            log(f"चित्र: बिना जाँच के ({why})")
+            return {"data": data, "ok": True, "checked": False, "tries": k + 1, "why": why}
+        if ok:
+            STATS["made"] += 1
+            if k:
+                log(f"चित्र: कोशिश {k + 1} में ठीक" + (" (बिना लोगों वाला रूप)" if nopeople else ""))
+            return {"data": data, "ok": True, "checked": True, "tries": k + 1, "why": ""}
+        STATS["rejected"] += 1
+        log(f"चित्र: जाँच में खारिज — {why}; दोबारा बना रहा हूँ")
+    STATS["failed"] += 1
+    log("चित्र: ठीक चित्र नहीं बना — सुरक्षित विकल्प लगेगा" + (f" ({why})" if why else ""))
+    return {"data": b"", "ok": False, "checked": True, "tries": len(plans), "why": why}
+
+
+def reset():
+    for k in STATS:
+        STATS[k] = 0
+
+
+def summary() -> str:
+    s = STATS
+    return f"AI चित्र: {s['made']} लगे, {s['rejected']} खारिज करके दोबारा बनाए, {s['failed']} की जगह सुरक्षित विकल्प, {s['unchecked']} बिना जाँच"

@@ -58,8 +58,8 @@ MAKE IT WATCHABLE (this decides whether people watch or scroll away)
 - image_prompt is written for an AI image generator, in English, 30-55 words, in this order: WHO (Indian, age, gender, clothing, e.g. "a middle-aged
   Indian farmer in a white kurta and gamchha", "two Indian village women in cotton sarees") + DOING what + WHERE (specific Indian setting: village lane,
   paddy field, anganwadi, health centre, CSC/e-seva counter, school classroom, bus stand, small-town market) + shot and light ("medium shot, soft
-  morning light"). Always make the people and place clearly Indian. Prefer medium or wide shots of people at work or in a group; avoid close-ups of hands
-  and faces. NEVER ask for readable text, signs, logos, ID cards, forms, banknotes, phone screens or maps in the picture (AI draws gibberish): show
+  morning light"). Always make the people and place clearly Indian. Show ONE or TWO people only, whole and clearly separated (never crowds, queues or
+  groups, which AI draws with broken bodies), or show the place and objects alone; avoid close-ups of hands and faces. NEVER ask for readable text, signs, logos, ID cards, forms, banknotes, phone screens or maps in the picture (AI draws gibberish): show
   the situation instead (a family waiting at a hospital counter, not the card itself). Change subject, place, shot size and time of day between scenes.
 SEO (so people can FIND the video on YouTube, Google and Instagram search - never at the cost of truth, no clickbait lies):
 - "title": 55-75 characters. The main thing people would type to search (scheme / topic / place / how-to phrase) comes FIRST, then the benefit or hook.

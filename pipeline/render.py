@@ -4,6 +4,7 @@ from .common import env, log, ffmpeg, duration, atomic_mp4
 from . import tts, music
 from .slides import (Painter, bg_slide, overlay, caption_png, split_caption, caption_box, caption_y, dims, ASSETS, thumbnail)
 from .visuals import Visuals
+from . import imgguard
 from . import usermedia
 from .styles import get_style
 from .langs import info
@@ -279,6 +280,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     except Exception as e:
         log(f"थंबनेल बनाना विफल ({str(e)[:100]}) — वीडियो से फ़्रेम ले रहा हूँ")
         ffmpeg("-ss", "1.2", "-i", final, "-frames:v", "1", "-q:v", "3", thumb)
+    log(imgguard.summary())
     if vis.credits and "फ़ोटो:" not in (script.get("caption") or ""):   # खुले-लाइसेंस की फ़ोटो का श्रेय कैप्शन में
         script["caption"] = (script.get("caption") or "").rstrip() + "\n\nफ़ोटो: " + "; ".join(vis.credits[:6])
     try:   # लंबे वीडियो के लिए YouTube अध्याय (पहला 0:00 पर, हर अध्याय ≥10 सेकंड, कम-से-कम 3)
