@@ -28,6 +28,8 @@ class Visuals:
         self._dead_prov = set()   # जिन AI सेवाओं ने भुगतान/अनुमति माँगी, उन्हें इस वीडियो में दोबारा न आज़माएँ
         self._open_dead = set()  # जिन खुले स्रोतों ने मना किया, उन्हें इस वीडियो में दोबारा न आज़माएँ
         imgguard.reset()
+        self.fresh = None     # किन दृश्यों को नया AI चित्र (plan() भरता है); बाक़ी पिछले चित्र का नया रूप — Cloudflare खर्च बचाने को
+        self.ai_last = None
 
     # ---- स्रोतों का क्रम ----
     def order(self, idx: int, kind: str) -> list:
@@ -45,8 +47,25 @@ class Visuals:
         # key न हो तो AI पहले (दृश्य-वर्णन के अनुसार बनती है); खुले स्रोत की फ़ोटो तभी जब AI न चले, और वह भी सिर्फ़ ठीक-ठाक मेल खाने पर
         return ["ai", "stock"]
 
+    def plan(self, kinds: list, skip=()):
+        """kinds = हर दृश्य का kind। AI-शैलियों में एक वीडियो में ज़्यादा से ज़्यादा IMG_PER_VIDEO (डिफ़ॉल्ट 5) नए चित्र।"""
+        body = [i for i, k in enumerate(kinds) if k != "outro" and i not in skip]
+        try:
+            cap = max(1, int(env("IMG_PER_VIDEO", "5")))
+        except ValueError:
+            cap = 5
+        self.fresh = {body[k] for k in imgguard.slots(len(body), cap)} if body else set()
+
+    def _reuse(self, idx):
+        out = os.path.join(self.work, f"bg{idx}.jpg")
+        imgguard.variant(open(self.ai_last, "rb").read(), idx).save(out, "JPEG", quality=92)
+        return {"type": "image", "path": out}
+
     def get(self, idx: int, scene: dict):
         """-> {'type': 'image'|'video'|'none', 'path': ...}"""
+        ai_only = not looks.is_real(self.look) and self.mode != "slides" and scene.get("kind") != "outro"
+        if ai_only and self.fresh is not None and idx not in self.fresh and self.ai_last:
+            return self._reuse(idx)
         for src in self.order(idx, scene.get("kind", "point")):
             if src == "ai" and (self.ai_fail >= 5 or getattr(self, "_ai_dead", False)):
                 continue
@@ -61,6 +80,8 @@ class Visuals:
                 log(f"दृश्य {idx + 1}: {src} विफल ({str(e)[:140]})")
                 if src == "ai":
                     self.ai_fail += 1
+        if ai_only and self.ai_last:   # AI-शैली: जाँचा हुआ पिछला चित्र नए रूप में, सादी स्लाइड से बेहतर मेल
+            return self._reuse(idx)
         # असंबद्ध पुरानी तस्वीर दोहराने से बेहतर है: विषय के आइकन वाली डिज़ाइन-स्लाइड (वह हमेशा विषय से मेल खाती है)
         log(f"दृश्य {idx + 1}: मेल खाती तस्वीर नहीं मिली — डिज़ाइन-स्लाइड")
         return {"type": "none", "path": None}
@@ -462,6 +483,7 @@ class Visuals:
         out = os.path.join(self.work, f"bg{idx}.jpg")
         with open(out, "wb") as f:
             f.write(data)
+        self.ai_last = out
         return {"type": "image", "path": out}
 
     def _download(self, url, out, headers=None):

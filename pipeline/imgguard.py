@@ -11,7 +11,11 @@
      कोई चित्र नहीं — बुलाने वाला अपना सुरक्षित विकल्प (ब्रांड रंग / डिज़ाइन-स्लाइड) लगाता है।
   5. सीमा ख़त्म (429) हो तो इस वीडियो में दोबारा नहीं बुलाता — बेकार खर्च नहीं।
 
-बदलने लायक (env): IMG_MODEL, IMG_TRIES (कुल कोशिशें, डिफ़ॉल्ट 3), IMG_QA=0 (जाँच बंद), IMG_QA_MODEL।
+खर्च बचाने के लिए: एक वीडियो में ज़्यादा से ज़्यादा 4 नए चित्र (बाक़ी दृश्य उन्हीं को उलटकर/नए हिस्से से बरतते हैं), जाँच पहले
+Gemini की मुफ़्त सीमा से (कुंजी हो तो), छोटे (512px) रूप पर।
+
+बदलने लायक (env): IMG_MODEL, IMG_TRIES (कुल कोशिशें, डिफ़ॉल्ट 3), IMG_PER_VIDEO (डिफ़ॉल्ट 4), IMG_QA=0 (जाँच बंद),
+IMG_QA_ORDER (डिफ़ॉल्ट "gemini,cf"), IMG_QA_MODEL।
 """
 import base64, io, json, os, re, time
 
@@ -37,7 +41,9 @@ Then report whether any writing is visible: "none", "tiny" (only tiny unreadable
 Reply ONLY with JSON: {"persons":[{"where":"left","head":"ok","body":"ok"}],"text":"none","other_glitch":false,"problems":""}"""
 
 _DEAD = set()        # इस वीडियो में जो सेवा सीमा/अनुमति से रुक गई
-STATS = {"made": 0, "rejected": 0, "unchecked": 0, "failed": 0}
+STATS = {"made": 0, "rejected": 0, "unchecked": 0, "failed": 0, "units": 0.0, "reused": 0}
+# Cloudflare का अनुमानित खर्च (neurons), दाम-पन्ने से: klein 104.2 प्रति MP (कम से कम 1 MP); schnell 1024² पर 4 टाइल×4.8 + 6 स्टेप×9.6
+UNITS = {KLEIN: 104.2, SCHNELL: 76.8}
 
 
 def env(k, d=""):
@@ -90,6 +96,7 @@ def generate(prompt: str, seed: int, w: int = 720, h: int = 1280, log=print) -> 
                 res = _cf(m, json_body={"prompt": prompt[:2000], "steps": 6})
             b64 = (res or {}).get("image")
             data = base64.b64decode(b64) if b64 else b""
+            STATS["units"] += UNITS.get(m, 104.2) * (max(1.0, w * h / 1_048_576) if "flux-2" in m else 1)
             if _valid(data):
                 return data
             log(f"चित्र: {m.split('/')[-1]} से खाली जवाब")
@@ -102,7 +109,7 @@ def generate(prompt: str, seed: int, w: int = 720, h: int = 1280, log=print) -> 
 
 
 # ------------------------------------------------------------------ जाँच
-def _small_b64(data: bytes, side=768) -> str:
+def _small_b64(data: bytes, side=512) -> str:
     from PIL import Image
     im = Image.open(io.BytesIO(data)).convert("RGB")
     im.thumbnail((side, side))
@@ -164,10 +171,7 @@ def _gemini(data: bytes):
     return None
 
 
-def check(data: bytes, log=print):
-    """→ (ठीक है? True/False, या None = जाँच हो ही नहीं सकी; कारण)"""
-    if env("IMG_QA", "1") == "0":
-        return None, "जाँच बंद"
+def _cf_check(data: bytes, log=print):
     models = [env("IMG_QA_MODEL")] if env("IMG_QA_MODEL") else []
     models += [m for m in QA_MODELS if m not in models]
     for m in models:
@@ -178,6 +182,7 @@ def check(data: bytes, log=print):
                 {"type": "text", "text": QA_PROMPT},
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + _small_b64(data)}}]}],
                 "max_tokens": 1200, "temperature": 0}, timeout=90)
+            STATS["units"] += float((res.get("usage") or {}).get("neurons") or 25)
             out = res.get("response")
             if out is None and res.get("choices"):
                 out = (res["choices"][0].get("message") or {}).get("content")
@@ -186,11 +191,25 @@ def check(data: bytes, log=print):
                 return ok, why
         except Exception as e:
             log(f"जाँच: {str(e)[:160]}")
-    g = _gemini(data)
-    if g:
-        ok, why = verdict(_json(g))
-        if ok is not None:
-            return ok, why
+    return None, ""
+
+
+def check(data: bytes, log=print):
+    """→ (ठीक है? True/False, या None = जाँच हो ही नहीं सकी; कारण)।
+    क्रम (IMG_QA_ORDER, डिफ़ॉल्ट "gemini,cf"): Gemini की मुफ़्त सीमा पहले (कुंजी हो तो) ताकि Cloudflare की इकाइयाँ बचें।"""
+    if env("IMG_QA", "1") == "0":
+        return None, "जाँच बंद"
+    for who in [x.strip() for x in env("IMG_QA_ORDER", "gemini,cf").split(",") if x.strip()]:
+        if who == "gemini":
+            g = _gemini(data)
+            if g:
+                ok, why = verdict(_json(g))
+                if ok is not None:
+                    return ok, why
+        elif who == "cf":
+            ok, why = _cf_check(data, log)
+            if ok is not None:
+                return ok, why
     return None, "जाँच-मॉडल उपलब्ध नहीं"
 
 
@@ -235,4 +254,35 @@ def reset():
 
 def summary() -> str:
     s = STATS
-    return f"AI चित्र: {s['made']} लगे, {s['rejected']} खारिज करके दोबारा बनाए, {s['failed']} की जगह सुरक्षित विकल्प, {s['unchecked']} बिना जाँच"
+    return (f"AI चित्र: {s['made']} बने, {s['reused']} दृश्यों में दोबारा इस्तेमाल, {s['rejected']} खारिज करके फिर बनाए, "
+            f"{s['failed']} की जगह सुरक्षित विकल्प, {s['unchecked']} बिना जाँच; Cloudflare खर्च लगभग {round(s['units'])} इकाइयाँ")
+
+
+def per_video() -> int:
+    """एक वीडियो में ज़्यादा से ज़्यादा कितने नए AI चित्र (IMG_PER_VIDEO, डिफ़ॉल्ट 4) — बाक़ी दृश्य इन्हीं को नए कोण से बरतते हैं।"""
+    try:
+        return max(1, int(env("IMG_PER_VIDEO", "4")))
+    except ValueError:
+        return 4
+
+
+def slots(n: int, cap: int = 0) -> set:
+    """n दृश्यों (0..n-1) में से किन्हें नया चित्र मिले: पहला हमेशा, बाक़ी बराबर दूरी पर।"""
+    cap = cap or per_video()
+    if n <= cap:
+        return set(range(n))
+    return {round(k * (n - 1) / (cap - 1)) for k in range(cap)} if cap > 1 else {0}
+
+
+def variant(data_or_img, k: int = 1):
+    """दोबारा इस्तेमाल के लिए वही चित्र नए रूप में: शीशे जैसा उलटा + थोड़ा अलग हिस्सा (PIL Image लौटाता है)।"""
+    from PIL import Image, ImageOps
+    im = data_or_img if isinstance(data_or_img, Image.Image) else Image.open(io.BytesIO(data_or_img)).convert("RGB")
+    im = ImageOps.mirror(im)
+    w, h = im.size
+    cw, ch = int(w * 0.86), int(h * 0.86)
+    x = (w - cw) // 2 + (int(w * 0.06) if k % 2 else -int(w * 0.06))
+    y = (h - ch) // 2 + (-int(h * 0.04) if k % 2 else int(h * 0.04))
+    x, y = max(0, min(w - cw, x)), max(0, min(h - ch, y))
+    STATS["reused"] += 1
+    return im.crop((x, y, x + cw, y + ch)).resize((w, h), Image.LANCZOS)

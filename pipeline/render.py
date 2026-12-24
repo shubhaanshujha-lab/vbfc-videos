@@ -149,6 +149,7 @@ def build_video(job: dict, script: dict, work: str, out_dir: str) -> dict:
     uassign = usermedia.assign(scenes, job, umedia) if umedia else {}
     logo_item = umedia.get(job.get("logo_id")) if job.get("logo_id") else None
     logo_path = logo_item["path"] if logo_item and os.path.exists(logo_item["path"]) else None
+    vis.plan([s.get("kind") for s in scenes], skip=set(uassign) | {k for k, s in enumerate(scenes) if s.get("noimg")})
     if uassign:
         log(f"आपकी मीडिया {len(uassign)} दृश्यों में लगेगी")
     plan = []
