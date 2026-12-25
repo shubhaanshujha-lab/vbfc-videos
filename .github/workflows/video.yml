@@ -55,6 +55,7 @@ jobs:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          IMG_LOCAL: "1"   # Cloudflare की मुफ़्त सीमा ख़त्म हो तो GitHub के कंप्यूटर पर बिना लोगों वाले चित्र (public repo: मिनट मुफ़्त)
           GEMINI_IMG_KEYS: ${{ secrets.GEMINI_IMG_KEYS }}
           GEMINI_IMG_MODEL: ${{ vars.GEMINI_IMG_MODEL }}
           AI_IMG_MODELS: ${{ vars.AI_IMG_MODELS }}

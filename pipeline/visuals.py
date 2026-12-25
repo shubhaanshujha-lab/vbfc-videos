@@ -337,6 +337,8 @@ class Visuals:
         pr = []
         if env("CF_ACCOUNT_ID") and env("CF_API_TOKEN"):
             pr.append("cloudflare")
+        if imgguard.local_ok():
+            pr.append("local")      # Cloudflare की सीमा ख़त्म: GitHub के कंप्यूटर पर बिना लोगों वाला दृश्य (imgguard)
         if self._gkeys() and env("GEMINI_IMAGES", "1") == "1":
             pr.append("gemini")
         pr.append("pollinations")
@@ -449,6 +451,14 @@ class Visuals:
                     if data is None and g["tries"] and not ("cf" in imgguard._DEAD):
                         # जाँच में बार-बार खारिज: बिना जाँच वाली दूसरी सेवा पर न जाएँ — डिज़ाइन-स्लाइड बेहतर
                         last = RuntimeError("AI चित्र जाँच में खारिज: " + g["why"])
+                        break
+                elif prov == "local":
+                    g = imgguard.make_local(base_prompt.rstrip(". "), looks.LOOKS[self.look], seed, w, h, log)
+                    if "local" in imgguard._DEAD:
+                        self._dead_prov.add("local")
+                    data = g["data"] or None
+                    if data is None:
+                        last = RuntimeError("स्थानीय चित्र नहीं बना: " + g["why"])
                         break
                 else:
                     data = (self._gemini_bytes(prompt, seed) if prov == "gemini" else self._poll_bytes(idx, prompt, _try))

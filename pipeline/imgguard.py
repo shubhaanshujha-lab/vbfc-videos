@@ -17,7 +17,7 @@ Gemini की मुफ़्त सीमा से (कुंजी हो त
 बदलने लायक (env): IMG_MODEL, IMG_TRIES (कुल कोशिशें, डिफ़ॉल्ट 3), IMG_PER_VIDEO (डिफ़ॉल्ट 4), IMG_QA=0 (जाँच बंद),
 IMG_QA_ORDER (डिफ़ॉल्ट "gemini,cf"), IMG_QA_MODEL।
 """
-import base64, io, json, os, re, time
+import base64, io, json, os, re, subprocess, sys, time
 
 import requests
 
@@ -41,7 +41,7 @@ Then report whether any writing is visible: "none", "tiny" (only tiny unreadable
 Reply ONLY with JSON: {"persons":[{"where":"left","head":"ok","body":"ok"}],"text":"none","other_glitch":false,"problems":""}"""
 
 _DEAD = set()        # इस वीडियो में जो सेवा सीमा/अनुमति से रुक गई
-STATS = {"made": 0, "rejected": 0, "unchecked": 0, "failed": 0, "units": 0.0, "reused": 0}
+STATS = {"made": 0, "rejected": 0, "unchecked": 0, "failed": 0, "units": 0.0, "reused": 0, "local": 0}
 # Cloudflare का अनुमानित खर्च (neurons), दाम-पन्ने से: klein 104.2 प्रति MP (कम से कम 1 MP); schnell 1024² पर 4 टाइल×4.8 + 6 स्टेप×9.6
 UNITS = {KLEIN: 104.2, SCHNELL: 76.8}
 
@@ -213,12 +213,102 @@ def check(data: bytes, log=print):
     return None, "जाँच-मॉडल उपलब्ध नहीं"
 
 
+# ------------------------------------------------------------------ बिना Cloudflare: GitHub के अपने कंप्यूटर (CPU) पर
+# जब Cloudflare की रोज़ की मुफ़्त सीमा ख़त्म हो (या कुंजी न हो) और IMG_LOCAL=1 हो:
+#   SSD-1B (Apache-2.0) + LCM-LoRA (openrail++), 4 कदम, ~100 सेकंड प्रति चित्र (4 CPU)।
+#   इस छोटे मॉडल से लोगों के अंग बिगड़ने का ख़तरा ज़्यादा है और बिना Cloudflare के भरोसेमंद सिर-जाँच नहीं मिलती,
+#   इसलिए यहाँ सिर्फ़ बिना लोगों वाले दृश्य (जगह और वस्तुएँ) बनते हैं, और RapidOCR (Apache-2.0) हर चित्र में लिखावट जाँचता है।
+#   सार्वजनिक (public) रिपॉज़िटरी में GitHub के मिनट मुफ़्त और असीमित हैं।
+_LOCAL = {}
+LOCAL_RULE = ("empty deserted scene with no humans and no animals, only the place, buildings, nature and objects; "
+              "all walls, boards, screens and signs completely plain and blank; vertical frame")
+
+
+def local_ok() -> bool:
+    return env("IMG_LOCAL", "0") == "1" and "local" not in _DEAD
+
+
+def _local_setup(log=print):
+    if "pipe" in _LOCAL:
+        return _LOCAL["pipe"]
+    t = time.time()
+    try:
+        import torch, diffusers, rapidocr_onnxruntime  # noqa: F401
+    except ImportError:
+        log("स्थानीय चित्र: पैकेज डाल रहा हूँ (CPU torch, diffusers, RapidOCR)…")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--index-url", "https://download.pytorch.org/whl/cpu", "torch"], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "diffusers", "transformers", "accelerate", "peft",
+                        "safetensors", "rapidocr_onnxruntime"], check=True)
+    import torch
+    from diffusers import StableDiffusionXLPipeline, LCMScheduler
+    from rapidocr_onnxruntime import RapidOCR
+    torch.set_num_threads(os.cpu_count() or 4)
+    pipe = StableDiffusionXLPipeline.from_pretrained(env("IMG_LOCAL_MODEL", "segmind/SSD-1B"), torch_dtype=torch.float32, use_safetensors=True)
+    pipe.scheduler = LCMScheduler.from_config(pipe.scheduler.config)
+    pipe.load_lora_weights(env("IMG_LOCAL_LORA", "latent-consistency/lcm-lora-ssd-1b"))
+    pipe.fuse_lora()
+    pipe.set_progress_bar_config(disable=True)
+    _LOCAL["pipe"], _LOCAL["ocr"] = pipe, RapidOCR()
+    log(f"स्थानीय चित्र-मॉडल तैयार ({round(time.time() - t)} सेकंड)")
+    return pipe
+
+
+def local_generate(prompt: str, seed: int, w: int, h: int, log=print) -> bytes:
+    try:
+        import torch
+        pipe = _local_setup(log)
+        lw, lh = (576, 1024) if h >= w else (1024, 576)
+        t = time.time()
+        im = pipe(prompt=prompt[:600], num_inference_steps=int(env("IMG_LOCAL_STEPS", "4")), guidance_scale=1.0,
+                  width=lw, height=lh, generator=torch.Generator().manual_seed(int(seed) % 2_000_000_000)).images[0]
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=93)
+        log(f"स्थानीय चित्र: {round(time.time() - t)} सेकंड")
+        return b.getvalue()
+    except Exception as e:
+        log(f"स्थानीय चित्र: नहीं बना ({str(e)[:200]})")
+        _DEAD.add("local")
+        return b""
+
+
+def ocr_words(data: bytes) -> list:
+    """चित्र में पढ़ने लायक लिखावट (भरोसा > 0.6, कम से कम 2 अक्षर)।"""
+    try:
+        import numpy as np
+        from PIL import Image
+        res, _ = _LOCAL["ocr"](np.array(Image.open(io.BytesIO(data)).convert("RGB")))
+        return [r[1] for r in (res or []) if float(r[2]) > 0.6 and len(str(r[1]).strip()) >= 2]
+    except Exception:
+        return []
+
+
+def make_local(scene: str, style: str, seed: int, w: int, h: int, log=print) -> dict:
+    tries = max(1, int(env("IMG_LOCAL_TRIES", "2") or 2))
+    why = ""
+    for k in range(tries):
+        data = local_generate(f"{scene}. {style}. {LOCAL_RULE}", seed + 7919 * k, w, h, log)
+        if not data:
+            break
+        words = ocr_words(data)
+        if not words:
+            STATS["made"] += 1
+            STATS["local"] += 1
+            return {"data": data, "ok": True, "checked": True, "tries": k + 1, "why": "", "local": True}
+        STATS["rejected"] += 1
+        why = "लिखावट: " + ", ".join(words[:3])
+        log(f"स्थानीय चित्र खारिज — {why}; दोबारा")
+    STATS["failed"] += 1
+    return {"data": b"", "ok": False, "checked": True, "tries": tries, "why": why, "local": True}
+
+
 # ------------------------------------------------------------------ पूरा क्रम
 def make(scene: str, style: str, seed: int, w: int = 720, h: int = 1280, log=print, allow_people: bool = True) -> dict:
     """scene = दृश्य का अंग्रेज़ी विवरण, style = शैली के शब्द।
     → {"data": bytes या b"", "ok": bool, "checked": bool, "tries": n, "why": "..."}"""
     tries = max(1, int(env("IMG_TRIES", "3") or 3))
     scene = scene.strip().rstrip(". ")
+    if (not cf_ok() or env("IMG_FORCE_LOCAL") == "1") and local_ok():
+        return make_local(scene, style, seed, w, h, log)
     plans = []
     for k in range(tries):
         last = (k == tries - 1 and tries > 1) or not allow_people
@@ -242,6 +332,8 @@ def make(scene: str, style: str, seed: int, w: int = 720, h: int = 1280, log=pri
             return {"data": data, "ok": True, "checked": True, "tries": k + 1, "why": ""}
         STATS["rejected"] += 1
         log(f"चित्र: जाँच में खारिज — {why}; दोबारा बना रहा हूँ")
+    if "cf" in _DEAD and local_ok():   # बीच में Cloudflare की सीमा ख़त्म: GitHub के कंप्यूटर पर बिना लोगों वाला दृश्य
+        return make_local(scene, style, seed, w, h, log)
     STATS["failed"] += 1
     log("चित्र: ठीक चित्र नहीं बना — सुरक्षित विकल्प लगेगा" + (f" ({why})" if why else ""))
     return {"data": b"", "ok": False, "checked": True, "tries": len(plans), "why": why}
@@ -255,7 +347,8 @@ def reset():
 def summary() -> str:
     s = STATS
     return (f"AI चित्र: {s['made']} बने, {s['reused']} दृश्यों में दोबारा इस्तेमाल, {s['rejected']} खारिज करके फिर बनाए, "
-            f"{s['failed']} की जगह सुरक्षित विकल्प, {s['unchecked']} बिना जाँच; Cloudflare खर्च लगभग {round(s['units'])} इकाइयाँ")
+            f"{s['failed']} की जगह सुरक्षित विकल्प, {s['unchecked']} बिना जाँच, {s['local']} GitHub के कंप्यूटर पर बने; "
+            f"Cloudflare खर्च लगभग {round(s['units'])} इकाइयाँ")
 
 
 def per_video() -> int:
