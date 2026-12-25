@@ -7,6 +7,7 @@ SVG-एनिमेशन बनकर Chromium (Playwright) से फ़्र
 """
 import json, os, re, subprocess
 from .common import log, ffmpeg
+from . import sketch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "assets")
@@ -48,10 +49,14 @@ BRANDS = {
 def brand_for(look: str):
     """look 'flat2d_vbfc' → ब्रांड-शब्दकोश; ऐसा लुक न हो तो None।"""
     look = look or ""
-    if not look.startswith("flat2d"):
+    style = look.split("_", 1)[0]
+    if style not in ("flat2d", "sketch", "chalk"):
         return None
     k = look.split("_", 1)[1] if "_" in look else "vbfc"
-    return dict(BRANDS.get(k) or BRANDS["vbfc"], key=k if k in BRANDS else "vbfc")
+    b = dict(BRANDS.get(k) or BRANDS["vbfc"], key=k if k in BRANDS else "vbfc")
+    if style != "flat2d":   # स्टिक-फ़िगर कहानी (सफ़ेद बोर्ड / ब्लैकबोर्ड)
+        b["sketch"] = style
+    return b
 
 
 # विषय के शब्दों से चित्र चुनना (हिंदी + अंग्रेज़ी)
@@ -285,6 +290,8 @@ def _html(brand: dict, data: dict, path: str, brand_logo_url: str) -> None:
     b["logo_url"] = brand_logo_url
     page = PAGE % {"F": "file://" + FONTS, "bg": b["bg"], "dot": b["dot"],
                    "brand": json.dumps(b, ensure_ascii=False), "data": json.dumps(data, ensure_ascii=False)}
+    if brand.get("sketch"):
+        page = sketch.inject(page, "file://" + FONTS)
     with open(path, "w", encoding="utf-8") as f:
         f.write(page)
 
@@ -321,6 +328,8 @@ class Renderer:
         _html(brand, data, hp, _logo_url(brand))
         self.page.goto("file://" + hp)
         self.page.wait_for_function("document.fonts.ready.then(()=>true)")
+        if brand.get("sketch"):
+            self.page.wait_for_function("window.__sketchReady===true")
         if still_at is not None:
             self.page.evaluate(f"render({still_at})")
             self.page.screenshot(path=out, type="jpeg", quality=92)

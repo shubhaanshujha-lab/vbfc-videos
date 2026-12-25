@@ -14,6 +14,12 @@ LOOKS = {
     "flat2d_vbfc": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
     "flat2d_4thcolumn": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
     "flat2d_glovis": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
+    "sketch_vbfc": "simple black ink stick figure line drawing on white background",
+    "sketch_4thcolumn": "simple black ink stick figure line drawing on white background",
+    "sketch_glovis": "simple black ink stick figure line drawing on white background",
+    "chalk_vbfc": "simple black ink stick figure line drawing on white background",
+    "chalk_4thcolumn": "simple black ink stick figure line drawing on white background",
+    "chalk_glovis": "simple black ink stick figure line drawing on white background",
     "flat": "clean modern flat vector illustration, simple geometric shapes, limited bright palette, no gradients",
 }
 
