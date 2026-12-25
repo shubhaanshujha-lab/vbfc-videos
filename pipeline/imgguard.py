@@ -255,8 +255,8 @@ def _local_setup(log=print):
 
 def local_generate(prompt: str, seed: int, w: int, h: int, log=print) -> bytes:
     try:
-        import torch
         pipe = _local_setup(log)
+        import torch
         lw, lh = (576, 1024) if h >= w else (1024, 576)
         t = time.time()
         im = pipe(prompt=prompt[:600], num_inference_steps=int(env("IMG_LOCAL_STEPS", "4")), guidance_scale=1.0,
